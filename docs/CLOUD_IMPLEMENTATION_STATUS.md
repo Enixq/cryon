@@ -129,3 +129,19 @@ Wails поддерживает (value, error) и прежде возвращал
 биндинги для входа/регистрации/гостя, отказа при неверном пароле, перехода
 Cloud → гость и восстановления гостя после закрытия и открытия SQLite.
 Frontend: 122 теста. Новая Windows-сборка: dist/Cryon2-cloud-session.exe.
+
+## Публикация v0.2.43
+
+Код: 2ffdc9bc26dd2bd13d6805bc37f6556f2afde868.
+Релиз: https://github.com/Enixq/cryon/releases/tag/v0.2.43
+Release workflow: https://github.com/Enixq/cryon/actions/runs/46158999582
+Все три задания (Windows, Android, публикация) завершились успешно.
+Опубликованы Android APK, Windows EXE, NSIS installer и NOTICE; каждый asset
+имеет state uploaded и SHA-256 digest, пригодный для встроенного обновления.
+Скачанные APK и Windows EXE сверены с опубликованными SHA-256.
+
+apksigner подтвердил сертификат прежней релизной подписи:
+ad92e575afde1d2a25a0c9cec36d1895e110671271d1cc1a807dec2b6711f537.
+Пакет ru.cryon.app, versionName 0.2.43, versionCode 2043.
+Ключи GitHub Secrets не менялись. Установка именно этой релизной сборки
+поверх предыдущей на физическом устройстве в этом выпуске не проверялась.
