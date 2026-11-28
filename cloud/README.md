@@ -19,9 +19,11 @@ API: `POST /api/v1/auth/register`, `POST /api/v1/auth/login`,
 `GET /api/v1/sync/pull?cursor=0`. Push принимает не более 100 событий и
 идемпотентен по `(user_id,event_id)`.
 
-Сервис пока не подключён к VPS и не должен использоваться в production без
-отдельного аудита TLS, rate limiting, резервного копирования и миграционного
-процесса.
+Сервис развёрнут на VPS отдельным Compose-проектом: рабочий клиент использует
+https://cryon.pro-autovolt.ru:18443. Настроены TLS, auth rate limiting и ежедневные
+резервные копии. Операционные инструкции: [DEPLOYMENT_IP.md](DEPLOYMENT_IP.md).
+Состояние функций и оставшиеся ограничения: [отчёт v0.2.43](../docs/releases/v0.2.43-report.md).
+Полный независимый аудит безопасности и нагрузочные испытания не выполнялись.
 
 
 ## Проверки PostgreSQL
@@ -41,4 +43,5 @@ Auth rate limit использует реальный адрес TCP peer и н�
 за Caddy лимит общий для proxy, что нужно учитывать при масштабировании.
 Для резервной копии используйте pg_dump и проверяйте восстановление перед
 обновлением PostgreSQL. Не заменяйте major image tag для существующего volume
-без pg_upgrade либо dump/restore. Конфигурация подготовлена, на VPS не запускалась.
+без pg_upgrade либо dump/restore. Именно compose.production.yml остаётся альтернативным шаблоном; на VPS
+используется compose.ip.yml с отдельным nginx и PostgreSQL 16.
