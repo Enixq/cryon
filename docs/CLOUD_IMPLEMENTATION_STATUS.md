@@ -17,7 +17,7 @@
 | Taste Profile | partially implemented | Слияние explicit feedback и новых behavioral events; прежний behavior не импортируется |
 | Сохранённые сессии / switch / logout / forget | tested | Core account round-trip и разделение БД |
 | Email verification / recovery / password change | partially implemented | Хешированные одноразовые коды, expiry, revoke протестированы; реальный SMTP not verified и выключен |
-| Production API и миграции | tested | HTTPS smoke, backup/restore PostgreSQL 16; остальные 10 контейнеров без изменений |
+| Production API и миграции | tested | v0.2.45 HTTPS cover/controls/ACK/revoke smoke; v0.2.44 backup/restore PG16; остальные 10 контейнеров без изменений |
 | Разные сети / физический Windows ↔ Android | not verified | Не заменять симуляцией |
 
 Нет демонстрационного Premium и ручного ввода адреса сервера. Музыкальные ключи, URL потоков и локальные пути остаются на устройствах. Connect требует запущенного экземпляра/Android playback service и доступного сервера. Выпуск нельзя считать прошедшим физическую приёмку только из-за успешной сборки.
