@@ -12,6 +12,6 @@
 
 Rollback: если readiness падает до расширенных событий, скрипт возвращает прежний API. После появления non-favorite событий возврат к legacy v0.2.43 небезопасен: старый pull не фильтрует protocol 2. Скрипт откажется запускать legacy и оставит API остановленным. Нужен protocol-2-совместимый rollback binary или отдельно согласованное восстановление. Автоматически заливать dump поверх live DB нельзя. Это не zero-downtime deployment.
 
-Backup restore tested локально: pg_dump → отдельная новая БД → pg_restore → повторные миграции → сохранность сессии и tombstone. PostgreSQL локального теста версии 18, production — 16: production restore rehearsal в отдельный PG16 ещё not verified. Использовать серверные инструменты PG16 для production backup.
+Backup restore tested локально: pg_dump → отдельная новая БД → pg_restore → повторные миграции → сохранность сессии и tombstone. PostgreSQL локального теста версии 18, production — 16: production restore rehearsal в отдельный PG16 также passed после обновления. Использовать серверные инструменты PG16 для production backup.
 
-SMTP не включать без отдельных реквизитов владельца и реального delivery-теста. Клиентам не требуется переустановка музыкальных API-ключей. Результат фактического обновления и smoke — в release report.
+SMTP не включать без отдельных реквизитов владельца и реального delivery-теста. Клиентам не требуется переустановка музыкальных API-ключей. Фактическое обновление выполнено 2026-11-28 23:52 +07:00: новый API ready, HTTPS smoke passed, остальные 10 контейнеров сохранили ID/StartedAt. Backup восстановлен в отдельную временную PG16 БД, миграции повторены дважды, counts пользователей/сессий/favorite совпали; временная БД удалена. Подробности — в release report.

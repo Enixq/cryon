@@ -10,4 +10,4 @@ SQLite хранит receipts: после перезапуска незаверш
 
 Android использует существующий playback service: foreground — JS controller, background — один Kotlin worker через loopback Go RPC. Он не получает Cloud паролей или токенов. Сервис должен оставаться живым; Android может ограничивать background/Doze. После force-stop постоянный доступ не обещается. LAN механизм сохранён; явное LAN подключение отключает Cloud remote receiver, чтобы два контроллера не управляли одновременно.
 
-Snapshot содержит только service + track ID, title/artists/album/duration, очередь, index/position/shuffle/repeat/volume. Запрещены audio URL, cookies, local paths, service tokens и произвольный RPC. Музыка разрешается непосредственно на принимающем устройстве его собственным музыкальным подключением.
+Snapshot содержит только service + track ID, title/artists/duration, очередь, index/position/shuffle/repeat/volume. Запрещены audio URL, cookies, local paths, service tokens и произвольный RPC. Музыка разрешается непосредственно на принимающем устройстве его собственным музыкальным подключением.

@@ -9,7 +9,7 @@
 | Обновление открытого интерфейса | tested | React Query invalidation и lifecycle-тест |
 | Durable Outbox / UUID / cursor / tombstones | tested | Перезапуск SQLite, повторный ответ, удаление, подавление echo |
 | Presence и команды Connect одного аккаунта | tested | PostgreSQL: isolation, expiry, revoke, повтор UUID, concurrent handoff |
-| UI устройств и управление плеером | implemented | Настоящие данные; физическая проверка not verified |
+| UI устройств и управление плеером | partially implemented | Гостевой экран Windows manually verified; управление реальным звуком Windows ↔ Android not verified |
 | Перенос очереди и позиции Windows ↔ Android | partially implemented | Код обеих платформ, тест наблюдаемого старта; реальная пара устройств not verified |
 | Android background controller | implemented | Собран Kotlin + Go AAR; Doze, force-stop и долгий фон not verified |
 | Плейлисты, порядок, удаление, allowlist настроек | tested | SQLite projection + PostgreSQL protocol-2 совместимость |
@@ -17,7 +17,7 @@
 | Taste Profile | partially implemented | Слияние explicit feedback и новых behavioral events; прежний behavior не импортируется |
 | Сохранённые сессии / switch / logout / forget | tested | Core account round-trip и разделение БД |
 | Email verification / recovery / password change | partially implemented | Хешированные одноразовые коды, expiry, revoke протестированы; реальный SMTP not verified и выключен |
-| Production обновление | not verified | Результат операции фиксируется в release report после выполнения |
+| Production API и миграции | tested | HTTPS smoke, backup/restore PostgreSQL 16; остальные 10 контейнеров без изменений |
 | Разные сети / физический Windows ↔ Android | not verified | Не заменять симуляцией |
 
 Нет демонстрационного Premium и ручного ввода адреса сервера. Музыкальные ключи, URL потоков и локальные пути остаются на устройствах. Connect требует запущенного экземпляра/Android playback service и доступного сервера. Выпуск нельзя считать прошедшим физическую приёмку только из-за успешной сборки.
