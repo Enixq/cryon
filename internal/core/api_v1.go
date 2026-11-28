@@ -77,7 +77,13 @@ func (a *App) APIHandler() http.Handler {
 	mux.HandleFunc("/v1/playback/fallback", a.handleAPIPlaybackFallback)
 	mux.HandleFunc("/v1/playback/", a.handleAPIPlaybackCommand)
 	mux.HandleFunc("/v1/jobs/", a.handleAPIJobByID)
-	return mux
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/events" {
+			release := GuardProfileOperation(a)
+			defer release()
+		}
+		mux.ServeHTTP(w, r)
+	})
 }
 
 type apiError struct {

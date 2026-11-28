@@ -66,6 +66,11 @@ function App() {
       }
     })();
   }, []);
+  useEffect(() => {
+    const openLogin = () => setAuthenticated(false);
+    window.addEventListener("cryon:account-login", openLogin);
+    return () => window.removeEventListener("cryon:account-login", openLogin);
+  }, []);
   if (!ready) return <div className="min-h-screen bg-[#090b14]" />;
   if (startupError)
     return (
@@ -79,7 +84,7 @@ function App() {
         </div>
       </main>
     );
-  if (!authenticated) return <AuthPage onAuthenticated={() => setAuthenticated(true)} />;
+  if (!authenticated) return <AuthPage onAuthenticated={() => window.location.reload()} />;
   return (
     <Suspense fallback={<RouteLoading />}>
       <Routes>

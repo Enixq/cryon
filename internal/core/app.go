@@ -18,11 +18,13 @@ import (
 	"sync/atomic"
 	"time"
 
+	"Cryon2/internal/cloud"
 	"Cryon2/internal/config"
 	"Cryon2/internal/domain"
 	"Cryon2/internal/identity"
 	"Cryon2/internal/logging"
 	"Cryon2/internal/playback"
+	"Cryon2/internal/profiles"
 	"Cryon2/internal/recommendations"
 	"Cryon2/internal/services"
 	"Cryon2/internal/services/audiofetcher"
@@ -36,7 +38,7 @@ import (
 	"Cryon2/internal/services/yandex"
 	"Cryon2/internal/services/youtube"
 	"Cryon2/internal/store"
-	storeSqlite "Cryon2/internal/store/sqlite"
+	"Cryon2/internal/store/profiled"
 
 	"golang.org/x/crypto/bcrypt"
 )
@@ -94,6 +96,11 @@ var notifCounter uint64
 // и локальное хранилище. Методы с большой буквы доступны фронтенду
 // через Wails-биндинги.
 type App struct {
+	profileEpoch        uint64
+	profileGate         sync.RWMutex
+	cloudMu             sync.Mutex
+	profiles            *profiles.Manager
+	profileDir          string
 	dj                  djState
 	djVersionProbe      func(context.Context, domain.Track) error
 	vkWebLogin          vkWebLogin
@@ -154,11 +161,11 @@ func NewApp() *App {
 	app.platform = newEventMirroringHost(app.platform, app.events)
 	app.lyrics = lyrics.New()
 	app.oauth = newOAuthCoordinator(app)
-	st, err := storeSqlite.New(appName)
+	st, err := app.openProfiles()
 	if err != nil {
 		logging.L().Error("не удалось подготовить хранилище", "err", err)
 	} else {
-		app.store = st
+		app.store = profiled.New(st)
 	}
 	// Движок рекомендаций поверх истории/избранного и графа похожести. Last.fm
 	// используется, если задан ключ; иначе — бесключевой граф Deezer, поэтому
@@ -220,16 +227,58 @@ func (a *App) startup(ctx context.Context) {
 	// LAN-сервер для телефона и управления desktop из доверенной Wi-Fi-сети.
 	a.startLANServer()
 	a.startLibrarySync(ctx)
+	a.startCloudSync(ctx)
 }
 
-func (a *App) CurrentAccount() (LocalAccount, bool, error) {
-	if a.store == nil || a.ctx == nil {
-		return LocalAccount{}, false, nil
+// CurrentAccount returns nil when no session is selected. Keep the public
+// bridge signature to (value, error): Wails does not support three results.
+func (a *App) CurrentAccount() (*LocalAccount, error) {
+	if a.profiles != nil {
+		p, err := a.profiles.Active()
+		if err != nil {
+			return nil, err
+		}
+		if !p.Guest {
+			token, _, err := a.store.SettingGet(a.ctx, cloudTokenSetting)
+			if err != nil {
+				return nil, err
+			}
+			if token == "" {
+				return nil, nil
+			}
+			email, _, _ := a.store.SettingGet(a.ctx, "cloud.email")
+			return &LocalAccount{ID: p.ID, Login: p.Name, Email: email}, nil
+		}
 	}
-	return a.store.AccountCurrent(a.ctx)
+	if a.store == nil || a.ctx == nil {
+		return nil, nil
+	}
+	account, found, err := a.store.AccountCurrent(a.ctx)
+	if err != nil || !found {
+		return nil, err
+	}
+	if a.profiles != nil {
+		account.IsGuest = true
+		account.Login = "Гость"
+		account.Email = ""
+	}
+	return &account, nil
 }
 
 func (a *App) RegisterAccount(login, email, password string) (LocalAccount, error) {
+	if a.profiles != nil {
+		if err := a.CloudLogin(cloud.DefaultBaseURL, strings.TrimSpace(login), strings.TrimSpace(email), password, true); err != nil {
+			return LocalAccount{}, err
+		}
+		account, err := a.CurrentAccount()
+		if err != nil {
+			return LocalAccount{}, err
+		}
+		if account == nil {
+			return LocalAccount{}, fmt.Errorf("не удалось сохранить сессию")
+		}
+		return *account, nil
+	}
 	if a.store == nil || a.ctx == nil {
 		return LocalAccount{}, fmt.Errorf("хранилище недоступно")
 	}
@@ -251,6 +300,19 @@ func (a *App) RegisterAccount(login, email, password string) (LocalAccount, erro
 }
 
 func (a *App) LoginAccount(login, password string) (LocalAccount, error) {
+	if a.profiles != nil {
+		if err := a.CloudLogin(cloud.DefaultBaseURL, strings.TrimSpace(login), "", password, false); err != nil {
+			return LocalAccount{}, err
+		}
+		account, err := a.CurrentAccount()
+		if err != nil {
+			return LocalAccount{}, err
+		}
+		if account == nil {
+			return LocalAccount{}, fmt.Errorf("не удалось сохранить сессию")
+		}
+		return *account, nil
+	}
 	if a.store == nil || a.ctx == nil {
 		return LocalAccount{}, fmt.Errorf("хранилище недоступно")
 	}
@@ -268,6 +330,24 @@ func (a *App) LoginAccount(login, password string) (LocalAccount, error) {
 }
 
 func (a *App) ContinueAsGuest() (LocalAccount, error) {
+	if a.profiles != nil {
+		a.cloudMu.Lock()
+		defer a.cloudMu.Unlock()
+		active, err := a.profiles.Active()
+		if err != nil {
+			return LocalAccount{}, err
+		}
+		if !active.Guest {
+			for _, p := range a.profiles.Profiles() {
+				if p.Guest {
+					if err := a.selectCloudProfile(p); err != nil {
+						return LocalAccount{}, err
+					}
+					break
+				}
+			}
+		}
+	}
 	if a.store == nil || a.ctx == nil {
 		return LocalAccount{}, fmt.Errorf("хранилище недоступно")
 	}
@@ -275,6 +355,16 @@ func (a *App) ContinueAsGuest() (LocalAccount, error) {
 }
 
 func (a *App) LogoutAccount() error {
+	if a.profiles != nil {
+		p, err := a.profiles.Active()
+		if err != nil {
+			return err
+		}
+		if !p.Guest {
+			return a.CloudLogout()
+		}
+	}
+
 	if a.store == nil || a.ctx == nil {
 		return nil
 	}
@@ -1541,7 +1631,7 @@ func firstArtist(t domain.Track) string {
 
 // GetSetting возвращает значение настройки по ключу. Если ключа нет — пустая строка.
 func (a *App) GetSetting(key string) (string, error) {
-	if strings.HasPrefix(key, "intelligence.") {
+	if strings.HasPrefix(key, "intelligence.") || strings.HasPrefix(key, "cloud.") {
 		return "", fmt.Errorf("private setting")
 	}
 	if a.store == nil {
@@ -1556,7 +1646,7 @@ func (a *App) GetSetting(key string) (string, error) {
 
 // SetSetting сохраняет значение настройки по ключу.
 func (a *App) SetSetting(key string, value string) error {
-	if strings.HasPrefix(key, "intelligence.") {
+	if strings.HasPrefix(key, "intelligence.") || strings.HasPrefix(key, "cloud.") {
 		return fmt.Errorf("private setting")
 	}
 	if a.store == nil {

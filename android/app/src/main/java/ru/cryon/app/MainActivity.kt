@@ -116,7 +116,9 @@ class MainActivity : AppCompatActivity() {
 
         // 1) Go-бэкенд: SQLite в filesDir, HTTP-сервер на случайном порту петли.
         //    Повторный вход (singleTask + поворот экрана) — сервер уже поднят.
+        Mobile.setSecretProtector(CloudSecretProtector())
         baseURL = Mobile.start(filesDir.absolutePath)
+        CloudSyncJobService.schedule(this)
 
         // 2) WebView строим отдельным методом — тот же код нужен при пересоздании
         //    после смерти рендер-процесса (onRenderProcessGone).

@@ -255,9 +255,15 @@ func (a *App) djRadio(ctx context.Context, req djRadioRequest) (djRadioResult, e
 		result.Tracks = a.reco.FinalizeDJ(ctx, fresh, excluded, req.Limit)
 	}
 	// Start planning before source resolution; AI never extends the request path.
+	epoch := a.profileEpoch
 	if !hit {
 		go func() {
 			defer a.recoverGoroutine("intelligence prepare")
+			release := GuardProfileOperation(a)
+			defer release()
+			if a.profileEpoch != epoch {
+				return
+			}
 			a.prepareDJ(cfg, session, a.reco.IntelligenceTaste(context.WithoutCancel(ctx)), req, nil)
 		}()
 	}
@@ -268,6 +274,11 @@ func (a *App) djRadio(ctx context.Context, req djRadioRequest) (djRadioResult, e
 		issued := append([]domain.Track{}, result.Tracks...)
 		go func() {
 			defer a.recoverGoroutine("intelligence prepare")
+			release := GuardProfileOperation(a)
+			defer release()
+			if a.profileEpoch != epoch {
+				return
+			}
 			a.prepareDJ(cfg, session, a.reco.IntelligenceTaste(context.WithoutCancel(ctx)), req, issued)
 		}()
 	}

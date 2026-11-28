@@ -38,6 +38,38 @@ export function ClearNotifications() {
   return window['go']['main']['App']['ClearNotifications']();
 }
 
+export function CloudActiveProfile() {
+  return window['go']['main']['App']['CloudActiveProfile']();
+}
+
+export function CloudDevices() {
+  return window['go']['main']['App']['CloudDevices']();
+}
+
+export function CloudImportGuestFavorites() {
+  return window['go']['main']['App']['CloudImportGuestFavorites']();
+}
+
+export function CloudLogin(arg1, arg2, arg3, arg4, arg5) {
+  return window['go']['main']['App']['CloudLogin'](arg1, arg2, arg3, arg4, arg5);
+}
+
+export function CloudLogout() {
+  return window['go']['main']['App']['CloudLogout']();
+}
+
+export function CloudProfiles() {
+  return window['go']['main']['App']['CloudProfiles']();
+}
+
+export function CloudRevokeDevice(arg1) {
+  return window['go']['main']['App']['CloudRevokeDevice'](arg1);
+}
+
+export function CloudSyncOnce() {
+  return window['go']['main']['App']['CloudSyncOnce']();
+}
+
 export function ConfigureIntelligence(arg1) {
   return window['go']['main']['App']['ConfigureIntelligence'](arg1);
 }

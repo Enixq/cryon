@@ -112,6 +112,8 @@ func (a *App) handleVKWebLogin(w http.ResponseWriter, r *http.Request) {
 		}
 		defer cancel()
 		session, err := vkweb.ConnectBrowser(ctx)
+		release := GuardProfileOperation(a)
+		defer release()
 		a.completeVKWebLogin(attempt, session, err)
 	}()
 }

@@ -1,0 +1,17 @@
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: cryon
+      POSTGRES_USER: cryon
+      POSTGRES_PASSWORD: change-me
+    volumes: [cryon-postgres:/var/lib/postgresql/data]
+  api:
+    build: .
+    environment:
+      DATABASE_URL: postgres://cryon:change-me@postgres:5432/cryon
+      LISTEN_ADDR: :8080
+    depends_on: [postgres]
+    ports: ["127.0.0.1:18080:8080"]
+volumes:
+  cryon-postgres:

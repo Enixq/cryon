@@ -224,6 +224,8 @@ func (a *App) handleAPILibrarySyncConfig(w http.ResponseWriter, r *http.Request)
 }
 
 func (a *App) handleAPILibraryExchange(w http.ResponseWriter, r *http.Request) {
+	a.librarySyncMu.Lock()
+	defer a.librarySyncMu.Unlock()
 	if r.Method != http.MethodPost {
 		writeAPIError(w, 405, "требуется POST")
 		return

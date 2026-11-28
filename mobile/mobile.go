@@ -13,6 +13,7 @@ package mobile
 import (
 	"Cryon2/internal/core"
 	"Cryon2/internal/logging"
+	"Cryon2/internal/secrets"
 	"Cryon2/internal/update"
 	"context"
 	"embed"
@@ -104,3 +105,11 @@ func Stop() {
 func PrepareUpdate(dataDir string) (string, error) {
 	return update.Download(context.Background(), filepath.Join(dataDir, "updates"))
 }
+
+// SecretProtector is implemented in Kotlin with AndroidKeyStore. It is native-only.
+type SecretProtector interface {
+	Seal(scope, plain string) (string, error)
+	Open(scope, sealed string) (string, error)
+}
+
+func SetSecretProtector(p SecretProtector) { secrets.Configure(p) }

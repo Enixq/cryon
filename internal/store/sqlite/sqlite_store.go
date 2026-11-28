@@ -12,6 +12,7 @@ import (
 
 	"Cryon2/internal/domain"
 	"Cryon2/internal/logging"
+	"Cryon2/internal/secrets"
 	"Cryon2/internal/store"
 )
 
@@ -24,7 +25,7 @@ type Store struct {
 
 var _ store.Store = (*Store)(nil)
 
-const coreSchemaVersion = 5
+const coreSchemaVersion = 6
 
 // New подготавливает путь к БД в каталоге данных приложения.
 func New(appName string) (*Store, error) {
@@ -36,6 +37,8 @@ func New(appName string) (*Store, error) {
 		dbPath: filepath.Join(dir, "cryon.db"),
 	}, nil
 }
+
+func OpenPath(path string) *Store { return &Store{dbPath: path} }
 
 func (s *Store) Init(ctx context.Context) error {
 	if s.db != nil {
@@ -50,6 +53,11 @@ func (s *Store) Init(ctx context.Context) error {
 
 	s.db = db
 	if err := s.migrate(ctx); err != nil {
+		_ = db.Close()
+		s.db = nil
+		return err
+	}
+	if err := s.migrateCloudSecrets(ctx); err != nil {
 		_ = db.Close()
 		s.db = nil
 		return err
@@ -209,6 +217,13 @@ func (s *Store) migrate(ctx context.Context) error {
 			started_at INTEGER,
 			finished_at INTEGER
 		);`,
+		`CREATE TABLE IF NOT EXISTS cloud_outbox (
+			event_id TEXT PRIMARY KEY, entity_type TEXT NOT NULL, service TEXT NOT NULL,
+			track_id TEXT NOT NULL, operation TEXT NOT NULL, payload_json TEXT NOT NULL,
+			attempt INTEGER NOT NULL DEFAULT 0, next_attempt INTEGER NOT NULL,
+			last_error TEXT NOT NULL DEFAULT '', acknowledged_at INTEGER
+		);`,
+		`CREATE INDEX IF NOT EXISTS idx_cloud_outbox_ready ON cloud_outbox(acknowledged_at,next_attempt);`,
 		`CREATE INDEX IF NOT EXISTS idx_jobs_claim ON jobs(state, run_after, priority DESC, created_at);`}
 
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -353,6 +368,9 @@ func (s *Store) FavoriteAdd(ctx context.Context, t domain.Track) error {
 		if err = recordLibraryChange(ctx, tx, t, false); err != nil {
 			return err
 		}
+		if err = s.cloudOutboxEnqueueTx(ctx, tx, t, "add"); err != nil {
+			return err
+		}
 	}
 	return tx.Commit()
 }
@@ -376,6 +394,9 @@ func (s *Store) FavoriteRemove(ctx context.Context, service domain.ServiceID, tr
 		return err
 	}
 	if err = recordLibraryChange(ctx, tx, domain.Track{Service: service, ID: trackID}, true); err != nil {
+		return err
+	}
+	if err = s.cloudOutboxEnqueueTx(ctx, tx, domain.Track{Service: service, ID: trackID}, "remove"); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -499,10 +520,21 @@ func (s *Store) SettingGet(ctx context.Context, key string) (string, bool, error
 		}
 		return "", false, err
 	}
+	if cloudSecret(key) {
+		plain, err := secrets.Open(s.secretScope(key), v.String)
+		return plain, true, err
+	}
 	return v.String, true, nil
 }
 
 func (s *Store) SettingSet(ctx context.Context, key string, value string) error {
+	if cloudSecret(key) {
+		var err error
+		value, err = secrets.Seal(s.secretScope(key), value)
+		if err != nil {
+			return err
+		}
+	}
 	if s.db == nil {
 		return errors.New("sqlite store не инициализирован")
 	}
@@ -1428,4 +1460,38 @@ func scanJob(scanner jobScanner) (store.Job, error) {
 		job.FinishedAtMs = finished.Int64
 	}
 	return job, nil
+}
+
+func cloudSecret(key string) bool { return key == "cloud.accessToken" || key == "cloud.refreshToken" }
+func (s *Store) secretScope(key string) string {
+	path, _ := filepath.Abs(s.dbPath)
+	return "CryonCloud/" + filepath.Clean(path) + "/" + key
+}
+func (s *Store) migrateCloudSecrets(ctx context.Context) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, key := range []string{"cloud.accessToken", "cloud.refreshToken"} {
+		var value string
+		err = tx.QueryRowContext(ctx, `SELECT COALESCE(value,'') FROM settings WHERE key=?`, key).Scan(&value)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if secrets.Protected(value) {
+			continue
+		}
+		sealed, err := secrets.Seal(s.secretScope(key), value)
+		if err != nil {
+			return err
+		}
+		if _, err = tx.ExecContext(ctx, `UPDATE settings SET value=? WHERE key=?`, sealed, key); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }

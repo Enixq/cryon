@@ -1,4 +1,5 @@
 package core
+
 import (
 	"context"
 	"crypto/rand"
@@ -88,7 +89,15 @@ func (o *oauthCoordinator) startSpotify(clientID string) error {
 	var once sync.Once
 	finish := func() { once.Do(func() { close(done) }) }
 	mux := http.NewServeMux()
+	epoch := o.app.profileEpoch
 	mux.HandleFunc("/callback", func(w http.ResponseWriter, r *http.Request) {
+		release := GuardProfileOperation(o.app)
+		defer release()
+		if o.app.profileEpoch != epoch {
+			http.Error(w, "Профиль изменён. Начните вход заново.", http.StatusConflict)
+			finish()
+			return
+		}
 		query := r.URL.Query()
 		if query.Get("state") != state {
 			http.Error(w, "Invalid OAuth state", http.StatusBadRequest)

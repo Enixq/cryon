@@ -67,8 +67,8 @@ type Store interface {
 	ResetAllData(ctx context.Context) error
 
 	// Локальная учётная запись и активная сессия. На первом этапе данные
-	// установки общие: профиль нужен как offline-вход в приложение, а не как
-	// обещание изоляции между несколькими людьми на одном Windows-профиле.
+	// offline-вход хранится внутри активной SQLite. Cloud-профили изолируются
+	// отдельными файлами базы через store/profiled.
 	AccountRegister(ctx context.Context, login, email, passwordHash string) (Account, error)
 	AccountLogin(ctx context.Context, login string) (Account, string, error)
 	AccountActivate(ctx context.Context, accountID string) error
