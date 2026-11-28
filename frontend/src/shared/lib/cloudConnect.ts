@@ -4,10 +4,38 @@ import { cloud } from "../../../wailsjs/go/models";
 import { currentAccount } from "../api/client";
 import { splitTrackId } from "../api/mappers";
 import { usePlayerStore } from "../../store/playerStore";
-import { configuredBaseUrl } from "./httpBridge";
 import type { SourceId, Track } from "../types";
 import { configureNativeAndroidConnect } from "./nativeAndroidPlayer";
 import { apiV1BaseUrl } from "../api/v1";
+export function publicCover(value?: string): string {
+  try {
+    if ((value || "").length > 2048) return "";
+    const u = new URL(value || "");
+    const h = u.hostname.toLowerCase();
+    if (
+      u.protocol !== "https:" ||
+      u.username ||
+      u.password ||
+      u.port ||
+      ![
+        "ytimg.com",
+        "youtube.com",
+        "yandex.net",
+        "scdn.co",
+        "sndcdn.com",
+        "userapi.com",
+        "vkuserphoto.ru",
+        "mzstatic.com",
+      ].some((d) => h === d || h.endsWith("." + d))
+    )
+      return "";
+    u.search = "";
+    u.hash = "";
+    return u.href;
+  } catch {
+    return "";
+  }
+}
 
 export const useConnectStore = create<{
   devices: cloud.ConnectDevice[];
@@ -18,6 +46,7 @@ export const useConnectStore = create<{
   selected: string;
   busy: boolean;
   profileId: string;
+  devicesReceivedAt: number;
 }>(() => ({
   devices: [],
   enabled: true,
@@ -26,6 +55,7 @@ export const useConnectStore = create<{
   selected: "",
   busy: false,
   profileId: "",
+  devicesReceivedAt: 0,
 }));
 
 export function connectSnapshot(): cloud.ConnectSnapshot {
@@ -41,6 +71,7 @@ export function connectSnapshot(): cloud.ConnectSnapshot {
       title: t.title,
       artists: t.artists || [t.artist],
       duration: t.duration,
+      coverUrl: publicCover(t.coverUrl),
     })),
     index: Math.max(
       0,
@@ -104,6 +135,14 @@ export async function executeConnectCommand(command: cloud.ConnectCommand): Prom
     case "volume":
       s.setVolume(command.arguments.value);
       break;
+    case "shuffle":
+      if (s.shuffle !== Boolean(command.arguments.value)) s.toggleShuffle();
+      break;
+    case "repeat":
+      usePlayerStore.setState({
+        repeat: ["off", "all", "one"][command.arguments.value] as "off" | "all" | "one",
+      });
+      break;
     case "state":
       break;
     case "handoff": {
@@ -119,6 +158,7 @@ export async function executeConnectCommand(command: cloud.ConnectCommand): Prom
         artist: t.artists.join(", "),
         artists: t.artists,
         duration: t.duration,
+        coverUrl: publicCover(t.coverUrl) || undefined,
         accent: "violet",
         playableKind: "stream",
       }));
@@ -176,7 +216,16 @@ export async function sendConnectCommand(
     const deadline = Date.now() + 22000;
     while (Date.now() < deadline) {
       const result = await App.CloudConnectResult(command.id);
-      if (result.status === "completed") return;
+      if (result.status === "completed") {
+        try {
+          const devices = await App.CloudConnectDevices();
+          if (useConnectStore.getState().profileId === state.profileId)
+            useConnectStore.setState({ devices, devicesReceivedAt: Date.now() });
+        } catch {
+          /* An acknowledged command remains successful if the refresh is offline. */
+        }
+        return;
+      }
       if (["failed", "expired", "target_offline", "device_revoked"].includes(result.status)) {
         throw new Error(
           result.result === "service_unavailable"
@@ -232,7 +281,13 @@ export function startCloudConnect(): () => void {
       if (stopped) return;
       if (!account || account.isGuest) {
         configureNativeAndroidConnect({ enabled: false });
-        useConnectStore.setState({ signedIn: false, devices: [], presence: undefined });
+        useConnectStore.setState({
+          signedIn: false,
+          devices: [],
+          presence: undefined,
+          selected: "",
+          profileId: "",
+        });
         delay = 5000;
         return;
       }
@@ -240,16 +295,21 @@ export function startCloudConnect(): () => void {
       if (sessionProfile && sessionProfile !== profile.id) {
         configureNativeAndroidConnect({ enabled: false });
         usePlayerStore.getState().pause();
-        useConnectStore.setState({ signedIn: false, devices: [], presence: undefined });
+        useConnectStore.setState({
+          signedIn: false,
+          devices: [],
+          presence: undefined,
+          selected: "",
+          profileId: "",
+        });
         stopped = true;
         return;
       }
       sessionProfile = profile.id;
       useConnectStore.setState({ profileId: profile.id });
       useConnectStore.setState({ signedIn: true });
-      const preferLAN =
-        Boolean(configuredBaseUrl()) || localStorage.getItem("cryon.device.preferLAN") === "1";
-      if (Date.now() - lastHeartbeat > 4000) {
+      const preferLAN = false;
+      if (Date.now() - lastHeartbeat >= 1000) {
         const enabled = (await App.GetSetting("connect.remoteEnabled")) !== "false";
         configureNativeAndroidConnect({
           enabled: !preferLAN,
@@ -279,7 +339,7 @@ export function startCloudConnect(): () => void {
           window.dispatchEvent(new Event("cryon:device-connection-changed"));
         }
         const devices = await App.CloudConnectDevices();
-        if (!stopped) useConnectStore.setState({ devices });
+        if (!stopped) useConnectStore.setState({ devices: devices, devicesReceivedAt: Date.now() });
       }
       if (
         !preferLAN &&
@@ -338,6 +398,55 @@ export function startCloudConnect(): () => void {
     window.removeEventListener("online", wake);
     window.removeEventListener("cryon:foreground", wake);
     window.removeEventListener("focus", wake);
-    useConnectStore.setState({ devices: [], presence: undefined });
+    useConnectStore.setState({
+      devices: [],
+      presence: undefined,
+      selected: "",
+      profileId: "",
+      signedIn: false,
+    });
   };
+}
+
+// One bounded command queue. Slider drags replace the pending value, so the
+// final volume/seek is delivered even if an earlier command is still pending.
+type QueuedControl = {
+  target: string;
+  kind: string;
+  value: number;
+  profile: string;
+  selected: string;
+};
+const controls: QueuedControl[] = [];
+let draining = false;
+export function queueConnectControl(target: string, kind: string, value = 0) {
+  const s = useConnectStore.getState();
+  if (kind === "volume" || kind === "seek") {
+    const index = controls.findIndex((c) => c.target === target && c.kind === kind);
+    if (index >= 0) controls.splice(index, 1);
+  }
+  if (controls.length >= 32) {
+    useConnectStore.setState({ error: "Дождитесь выполнения команд" });
+    return;
+  }
+  controls.push({ target, kind, value, profile: s.profileId, selected: s.selected });
+  if (draining) return;
+  draining = true;
+  void (async () => {
+    try {
+      while (controls.length) {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        const c = controls.shift()!;
+        const deadline = Date.now() + 22000;
+        while (useConnectStore.getState().busy && Date.now() < deadline)
+          await new Promise((resolve) => setTimeout(resolve, 100));
+        const current = useConnectStore.getState();
+        if (current.profileId !== c.profile || current.selected !== c.selected || !current.signedIn)
+          continue;
+        await sendConnectCommand(c.target, c.kind, c.value).catch(() => {});
+      }
+    } finally {
+      draining = false;
+    }
+  })();
 }

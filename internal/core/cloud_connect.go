@@ -130,7 +130,7 @@ func (a *App) CloudConnectPollForProfile(profileID string) ([]cloud.ConnectComma
 	}
 	out := []cloud.ConnectCommand{}
 	for _, command := range commands {
-		if !map[string]bool{"play": true, "pause": true, "toggle": true, "next": true, "previous": true, "seek": true, "volume": true, "state": true, "handoff": true}[command.Kind] || time.Now().After(command.Expires) {
+		if !map[string]bool{"play": true, "pause": true, "toggle": true, "next": true, "previous": true, "seek": true, "volume": true, "state": true, "handoff": true, "shuffle": true, "repeat": true}[command.Kind] || time.Now().After(command.Expires) {
 			continue
 		}
 		var execute bool

@@ -11,3 +11,7 @@ SQLite хранит receipts: после перезапуска незаверш
 Android использует существующий playback service: foreground — JS controller, background — один Kotlin worker через loopback Go RPC. Он не получает Cloud паролей или токенов. Сервис должен оставаться живым; Android может ограничивать background/Doze. После force-stop постоянный доступ не обещается. LAN механизм сохранён; явное LAN подключение отключает Cloud remote receiver, чтобы два контроллера не управляли одновременно.
 
 Snapshot содержит только service + track ID, title/artists/duration, очередь, index/position/shuffle/repeat/volume. Запрещены audio URL, cookies, local paths, service tokens и произвольный RPC. Музыка разрешается непосредственно на принимающем устройстве его собственным музыкальным подключением.
+
+## Изменения интерфейса v0.2.45
+
+Connect рядом с шестерёнкой Windows / рядом с «Профиль» на телефоне. Панель только выбирает устройство и переносит звук. Track/cover/position/play/pause/volume/seek/previous/next/shuffle/repeat работают в основном плеере через отдельное представление состояния без записи в локальный audio store. Heartbeat примерно 1 секунда плюс сеть; UI интерполирует позицию каждые 250 мс, при устаревании 6 секунд останавливается. Снимок включает только allowlisted public HTTPS cover URL. Старые ручные LAN и Wi‑Fi library UI/workers удалены. Подробные ограничения — в отчёте v0.2.45.

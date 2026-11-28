@@ -39,12 +39,7 @@ function isRealWails(): boolean {
 
 /** Сохранённый адрес backend (пусто — мост выключен, мок-режим). */
 export function configuredBaseUrl(): string {
-  if (typeof window === "undefined") return "";
-  try {
-    return (window.localStorage.getItem(BASE_URL_KEY) ?? "").trim().replace(/\/+$/, "");
-  } catch {
-    return "";
-  }
+  return "";
 }
 
 /**
@@ -124,7 +119,12 @@ export function installHttpBridge(): boolean {
           if (prop.startsWith("Player")) return Promise.resolve(undefined);
           // Системные диалоги открылись бы на ПК и подвесили бы вызов с телефона.
           if (prop.startsWith("Pick")) return Promise.resolve("");
-          if (prop === "ScanDeviceMusic") return Promise.resolve((window as WindowBridge & { CryonAndroid?: { scanDeviceMusic?: () => string } }).CryonAndroid?.scanDeviceMusic?.() ?? "");
+          if (prop === "ScanDeviceMusic")
+            return Promise.resolve(
+              (
+                window as WindowBridge & { CryonAndroid?: { scanDeviceMusic?: () => string } }
+              ).CryonAndroid?.scanDeviceMusic?.() ?? "",
+            );
           return rpc(base, prop, args);
         };
       },
@@ -151,7 +151,8 @@ export function installHttpBridge(): boolean {
   // перезапуска приложения. Теперь поток восстанавливается сам.
   const scheduleReconnect = () => {
     if (reconnectTimer !== null || typeof EventSource === "undefined") return;
-    const delay = Math.min(30000, 1000 * 2 ** Math.min(attempts, 5)) + Math.floor(Math.random() * 500);
+    const delay =
+      Math.min(30000, 1000 * 2 ** Math.min(attempts, 5)) + Math.floor(Math.random() * 500);
     attempts += 1;
     reconnectTimer = setTimeout(() => {
       reconnectTimer = null;
@@ -281,7 +282,9 @@ export function installHttpBridge(): boolean {
   // (на Android — системный intent). Подписка заодно поднимает поток /api/events.
   eventsOnMultiple("browser:open", (url) => {
     if (typeof url === "string" && url) {
-      const android = (window as Window & { CryonAndroid?: { openTokenBrowser?: (url: string) => void } }).CryonAndroid;
+      const android = (
+        window as Window & { CryonAndroid?: { openTokenBrowser?: (url: string) => void } }
+      ).CryonAndroid;
       if (url.includes("ym-token.marshal.dev") && typeof android?.openTokenBrowser === "function") {
         android.openTokenBrowser(url);
         return;

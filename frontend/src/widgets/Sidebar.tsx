@@ -1,3 +1,4 @@
+import { ConnectDevices } from "../shared/ui/ConnectDevices";
 import {
   Clock3,
   HardDrive,
@@ -238,6 +239,7 @@ export function Sidebar() {
           >
             <Settings size={18} />
           </NavLink>
+          <ConnectDevices />
         </div>
 
         {profileOpen && (

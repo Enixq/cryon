@@ -85,9 +85,9 @@ func TestConnectIsolationDeliveryHandoffAndRevocation(t *testing.T) {
 	if n := call("POST", "/login", "", credentials{Login: "owner", Password: "password1", Device: "phone"}, &phone); n != 200 {
 		t.Fatal(n)
 	}
-	snapshot := connectSnapshot{Queue: []connectTrack{{Service: "youtube", TrackID: "song", Title: "Song", Artists: []string{"Artist"}, Duration: 200}}, Playing: true, Position: 42, Volume: 50, Repeat: "off"}
+	snapshot := connectSnapshot{Queue: []connectTrack{{Service: "youtube", TrackID: "song", Title: "Song", Artists: []string{"Artist"}, Duration: 200, CoverURL: "https://i.ytimg.com/vi/song/hqdefault.jpg"}}, Playing: true, Position: 42, Volume: 50, Repeat: "off"}
 	heartbeat := func(token string, enabled bool) {
-		if n := call("POST", "/heartbeat", token, map[string]any{"remoteEnabled": enabled, "snapshot": snapshot, "name": "Player", "version": "test", "capabilities": []string{"pause", "toggle", "handoff"}}, nil); n != 200 {
+		if n := call("POST", "/heartbeat", token, map[string]any{"remoteEnabled": enabled, "snapshot": snapshot, "name": "Player", "version": "test", "capabilities": []string{"pause", "toggle", "handoff", "volume", "shuffle", "repeat"}}, nil); n != 200 {
 			t.Fatal("heartbeat", n)
 		}
 	}
@@ -97,6 +97,28 @@ func TestConnectIsolationDeliveryHandoffAndRevocation(t *testing.T) {
 	var players []map[string]any
 	if n := call("GET", "/players", a.AccessToken, nil, &players); n != 200 || len(players) != 2 {
 		t.Fatal("presence isolation", n, len(players))
+	}
+	for _, kind := range []string{"shuffle", "repeat", "volume"} {
+		value := float64(1)
+		if kind == "volume" {
+			value = 73
+		}
+		c := connectCommandRequest{ID: uuid.New(), Target: a.DeviceID, Kind: kind, Arguments: connectArguments{Value: value}}
+		if n := call("POST", "/commands", phone.AccessToken, c, nil); n != 200 {
+			t.Fatal("typed control", kind, n)
+		}
+		var delivered []connectCommand
+		if n := call("GET", "/commands", a.AccessToken, nil, &delivered); n != 200 || len(delivered) != 1 || delivered[0].Arguments.Value != value {
+			t.Fatal("typed control delivery", kind, n)
+		}
+		if n := call("POST", "/commands/"+c.ID.String()+"/ack", a.AccessToken, map[string]string{"status": "completed", "result": "ok"}, nil); n != 200 {
+			t.Fatal("typed ACK", n)
+		}
+		c.ID = uuid.New()
+		c.Arguments.Value = 101.5
+		if n := call("POST", "/commands", phone.AccessToken, c, nil); n != 422 {
+			t.Fatal("invalid control accepted", kind, n)
+		}
 	}
 	command := connectCommandRequest{ID: uuid.New(), Target: a.DeviceID, Kind: "toggle"}
 	if n := call("POST", "/commands", phone.AccessToken, command, nil); n != 200 {
@@ -170,6 +192,10 @@ func TestConnectIsolationDeliveryHandoffAndRevocation(t *testing.T) {
 	if n := call("DELETE", "/devices/"+phone.DeviceID.String(), a.AccessToken, nil, nil); n != 204 {
 		t.Fatal(n)
 	}
+	players = nil
+	if n := call("GET", "/players", a.AccessToken, nil, &players); n != 200 || len(players) != 1 {
+		t.Fatal("revoked presence still visible", n, len(players))
+	}
 	if n := call("GET", "/commands", phone.AccessToken, nil, nil); n != 401 {
 		t.Fatal("revoked device polling", n)
 	}
@@ -194,4 +220,17 @@ func TestConnectSnapshotValidation(t *testing.T) {
 	}
 	_ = time.Second
 	_ = http.MethodGet
+}
+
+func TestConnectPublicArtwork(t *testing.T) {
+	for _, value := range []string{"https://avatars.yandex.net/album/1000x1000", "https://i.ytimg.com/vi/example/hqdefault.jpg", ""} {
+		if !validCoverURL(value) {
+			t.Fatalf("public image rejected: %s", value)
+		}
+	}
+	for _, value := range []string{"file:///private.png", "http://127.0.0.1/a", "https://user:secret@avatars.yandex.net/a", "https://avatars.yandex.net/a?token=secret", "https://avatars.yandex.net.evil.example/a"} {
+		if validCoverURL(value) {
+			t.Fatal("private/untrusted image accepted")
+		}
+	}
 }

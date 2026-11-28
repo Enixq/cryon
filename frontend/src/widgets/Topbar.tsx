@@ -2,10 +2,9 @@ import { PanelLeft, Search, Share2, Sparkles } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { useUiStore } from "../store/uiStore";
-import { usePlayerStore } from "../store/playerStore";
+import { usePlaybackView as usePlayerStore } from "../shared/lib/playbackView";
 import { useMediaQuery, LAYOUT_BREAKPOINTS } from "../shared/lib/useMediaQuery";
 import { NotificationBell } from "./NotificationBell";
-import { ConnectDevices } from "../shared/ui/ConnectDevices";
 
 export function Topbar() {
   const { searchQuery, setSearchQuery } = useUiStore();
@@ -41,7 +40,6 @@ export function Topbar() {
 
   return (
     <header className="flex h-16 shrink-0 items-center gap-3 px-4 sm:gap-4 sm:px-6">
-      <ConnectDevices />
       {/* Свернуть/развернуть боковую панель */}
       <button
         type="button"

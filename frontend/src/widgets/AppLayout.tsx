@@ -1,3 +1,4 @@
+import { PlaybackStatus } from "../shared/ui/PlaybackStatus";
 import { Outlet, useLocation } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
@@ -11,7 +12,7 @@ import { MobileNowPlayingSheet } from "./MobileNowPlaying";
 import { useAudioEngine } from "../store/audioEngine";
 import { useRadioAutoplay } from "../shared/lib/useRadioAutoplay";
 import { usePlaybackPreload } from "../shared/lib/usePlaybackPreload";
-import { usePlayerStore } from "../store/playerStore";
+import { usePlaybackView as usePlayerStore } from "../shared/lib/playbackView";
 import { useTrackCover } from "../shared/lib/useTrackCover";
 import { useCoverPalette } from "../shared/lib/useCoverPalette";
 import {
@@ -34,7 +35,6 @@ import { ShareTrackModal } from "./ShareTrackModal";
 import { RouteErrorBoundary } from "./ErrorBoundary";
 import { notify } from "../store/notificationStore";
 import { apiV1BaseUrl } from "../shared/api/v1";
-import { useDeviceSync } from "../shared/lib/useDeviceSync";
 import { useCloudLifecycle } from "../shared/lib/useCloudLifecycle";
 import { startCloudConnect } from "../shared/lib/cloudConnect";
 import type { CSSProperties } from "react";
@@ -60,7 +60,6 @@ export function AppLayout() {
   useCloudLifecycle();
   useEffect(startCloudConnect, []);
   const location = useLocation();
-  const [deviceConnectionRevision, setDeviceConnectionRevision] = useState(0);
   // Реальный движок воспроизведения (mpv или HTML5 <audio>).
   useAudioEngine();
   // Радио-очередь пополняется заранее, а не в момент её опустошения.
@@ -73,12 +72,6 @@ export function AppLayout() {
 
   // Системные медиа-контролы (SMTC на Windows) + аппаратные медиа-клавиши.
   useMediaSession();
-
-  useEffect(() => {
-    const onChange = () => setDeviceConnectionRevision((revision) => revision + 1);
-    window.addEventListener("cryon:device-connection-changed", onChange);
-    return () => window.removeEventListener("cryon:device-connection-changed", onChange);
-  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -103,8 +96,6 @@ export function AppLayout() {
       cancelled = true;
     };
   }, []);
-
-  useDeviceSync(deviceConnectionRevision);
 
   // Аппаратная кнопка / жест «Назад» на Android: закрыть оверлей → шаг назад по
   // истории → на «Главную» → и только затем выход. Без этого WebView по
@@ -221,6 +212,7 @@ export function AppLayout() {
                 </RouteErrorBoundary>
               </div>
             </main>
+            <PlaybackStatus />
             <MobileMiniPlayer />
             <BottomNav />
           </div>
@@ -260,6 +252,7 @@ export function AppLayout() {
                   </>
                 ) : null}
               </div>
+              <PlaybackStatus />
               <PlayerBar />
             </div>
           </>

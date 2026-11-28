@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"math"
 	"net/http"
+	"net/url"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -17,6 +19,7 @@ type connectTrack struct {
 	Service  string   `json:"service"`
 	TrackID  string   `json:"trackId"`
 	Title    string   `json:"title"`
+	CoverURL string   `json:"coverUrl,omitempty"`
 	Artists  []string `json:"artists"`
 	Duration float64  `json:"duration"`
 }
@@ -53,14 +56,34 @@ type connectCommand struct {
 	Expires       time.Time        `json:"expiresAt"`
 }
 
-var connectCapabilities = map[string]bool{"play": true, "pause": true, "toggle": true, "next": true, "previous": true, "seek": true, "volume": true, "state": true, "handoff": true}
+var connectCapabilities = map[string]bool{"play": true, "pause": true, "toggle": true, "next": true, "previous": true, "seek": true, "volume": true, "state": true, "handoff": true, "shuffle": true, "repeat": true}
+
+func validCoverURL(value string) bool {
+	if value == "" {
+		return true
+	}
+	if len(value) > 2048 {
+		return false
+	}
+	u, err := url.Parse(value)
+	if err != nil || u.Scheme != "https" || u.User != nil || u.Port() != "" || u.RawQuery != "" || u.Fragment != "" {
+		return false
+	}
+	h := strings.ToLower(u.Hostname())
+	for _, domain := range []string{"ytimg.com", "youtube.com", "yandex.net", "scdn.co", "sndcdn.com", "userapi.com", "vkuserphoto.ru", "mzstatic.com"} {
+		if h == domain || strings.HasSuffix(h, "."+domain) {
+			return true
+		}
+	}
+	return false
+}
 
 func validConnectSnapshot(s connectSnapshot) bool {
 	if len(s.Queue) > 200 || s.Index < 0 || (len(s.Queue) > 0 && s.Index >= len(s.Queue)) || math.IsNaN(s.Position) || math.IsInf(s.Position, 0) || s.Position < 0 || s.Position > 86400 || s.Volume < 0 || s.Volume > 100 || (s.Repeat != "off" && s.Repeat != "all" && s.Repeat != "one") {
 		return false
 	}
 	for _, t := range s.Queue {
-		if !map[string]bool{"youtube": true, "yandex": true, "vk": true, "soundcloud": true, "spotify": true}[t.Service] || len(t.TrackID) == 0 || len(t.TrackID) > 2048 || len(t.Title) > 512 || len(t.Artists) > 20 || t.Duration < 0 || t.Duration > 86400 {
+		if !validCoverURL(t.CoverURL) || !map[string]bool{"youtube": true, "yandex": true, "vk": true, "soundcloud": true, "spotify": true}[t.Service] || len(t.TrackID) == 0 || len(t.TrackID) > 2048 || len(t.Title) > 512 || len(t.Artists) > 20 || t.Duration < 0 || t.Duration > 86400 {
 			return false
 		}
 		for _, a := range t.Artists {
@@ -123,7 +146,7 @@ func (s *server) heartbeat(w http.ResponseWriter, r *http.Request) {
 
 func (s *server) players(w http.ResponseWriter, r *http.Request) {
 	uid := r.Context().Value(userKey{}).(uuid.UUID)
-	rows, err := s.db.Query(r.Context(), `SELECT d.id,d.name,d.platform,d.app_version,d.status,p.remote_enabled,p.capabilities,p.snapshot,p.seen_at FROM devices d JOIN player_presence p ON p.device_id=d.id WHERE d.user_id=$1 ORDER BY p.seen_at DESC LIMIT 100`, uid)
+	rows, err := s.db.Query(r.Context(), `SELECT d.id,d.name,d.platform,d.app_version,d.status,p.remote_enabled,p.capabilities,p.snapshot,p.seen_at FROM devices d JOIN player_presence p ON p.device_id=d.id WHERE d.user_id=$1 AND d.status='active' ORDER BY p.seen_at DESC LIMIT 100`, uid)
 	if err != nil {
 		write(w, 503, nil)
 		return
@@ -160,7 +183,7 @@ func (s *server) createPlayerCommand(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &in) {
 		return
 	}
-	if in.ID == uuid.Nil || in.Target == uuid.Nil || !connectCapabilities[in.Kind] || math.IsNaN(in.Arguments.Value) || math.IsInf(in.Arguments.Value, 0) || (in.Kind == "seek" && (in.Arguments.Value < 0 || in.Arguments.Value > 86400)) || (in.Kind == "volume" && (in.Arguments.Value < 0 || in.Arguments.Value > 100)) || (in.Kind == "handoff" && (in.Arguments.Snapshot == nil || len(in.Arguments.Snapshot.Queue) == 0 || !validConnectSnapshot(*in.Arguments.Snapshot))) || (in.Kind != "handoff" && in.Arguments.Snapshot != nil) {
+	if in.ID == uuid.Nil || in.Target == uuid.Nil || !connectCapabilities[in.Kind] || math.IsNaN(in.Arguments.Value) || math.IsInf(in.Arguments.Value, 0) || ((in.Kind == "shuffle" || in.Kind == "repeat") && (in.Arguments.Value != math.Trunc(in.Arguments.Value) || in.Arguments.Value < 0 || in.Arguments.Value > map[string]float64{"shuffle": 1, "repeat": 2}[in.Kind])) || (in.Kind == "seek" && (in.Arguments.Value < 0 || in.Arguments.Value > 86400)) || (in.Kind == "volume" && (in.Arguments.Value < 0 || in.Arguments.Value > 100)) || (in.Kind == "handoff" && (in.Arguments.Snapshot == nil || len(in.Arguments.Snapshot.Queue) == 0 || !validConnectSnapshot(*in.Arguments.Snapshot))) || (in.Kind != "handoff" && in.Arguments.Snapshot != nil) {
 		write(w, 422, nil)
 		return
 	}

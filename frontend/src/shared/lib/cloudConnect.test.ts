@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cloud } from "../../../wailsjs/go/models";
 import {
   connectSnapshot,
+  queueConnectControl,
   executeConnectCommand,
   sendConnectCommand,
   startCloudConnect,
@@ -34,6 +35,7 @@ const song = {
 };
 beforeEach(() => {
   vi.clearAllMocks();
+  api.CloudConnectDevices.mockResolvedValue([]);
   api.CloudActiveProfile.mockResolvedValue({ id: "profile-a", guest: false });
   useConnectStore.setState({ busy: false, error: "", devices: [], presence: undefined });
   usePlayerStore.setState({
@@ -125,6 +127,26 @@ describe("Cryon Connect player boundary", () => {
     await sendConnectCommand("pc", "next");
     expect(api.CloudConnectSend).toHaveBeenCalledTimes(2);
     expect(api.CloudConnectSend.mock.calls[0][0].id).toBe(api.CloudConnectSend.mock.calls[1][0].id);
+  });
+  it("keeps the final volume during an in-flight command and does not turn an ACK into failure", async () => {
+    vi.useFakeTimers();
+    useConnectStore.setState({
+      busy: true,
+      signedIn: true,
+      selected: "pc",
+      profileId: "profile-a",
+    });
+    api.CloudConnectSend.mockResolvedValue("id");
+    api.CloudConnectResult.mockResolvedValue({ status: "completed" });
+    api.CloudConnectDevices.mockRejectedValue(new Error("refresh offline"));
+    queueConnectControl("pc", "volume", 10);
+    await vi.advanceTimersByTimeAsync(100);
+    queueConnectControl("pc", "volume", 20);
+    queueConnectControl("pc", "volume", 73);
+    useConnectStore.setState({ busy: false });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(api.CloudConnectSend.mock.calls.map((c) => c[0].arguments.value)).toEqual([10, 73]);
+    expect(useConnectStore.getState().error).toBe("");
   });
   it("does not advertise or poll Cloud players for guests", async () => {
     account.mockResolvedValue({ isGuest: true });

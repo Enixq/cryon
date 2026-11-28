@@ -10,6 +10,7 @@ type ConnectTrack struct {
 	Service  string   `json:"service"`
 	TrackID  string   `json:"trackId"`
 	Title    string   `json:"title"`
+	CoverURL string   `json:"coverUrl,omitempty"`
 	Artists  []string `json:"artists"`
 	Duration float64  `json:"duration"`
 }
@@ -70,7 +71,7 @@ func (c Client) Account(ctx context.Context) (Account, error) {
 }
 func (c Client) Heartbeat(ctx context.Context, snapshot ConnectSnapshot, enabled bool, name, version string) (ConnectPresence, error) {
 	var out ConnectPresence
-	err := c.request(ctx, "POST", "/api/v1/connect/heartbeat", map[string]any{"snapshot": snapshot, "remoteEnabled": enabled, "name": name, "version": version, "capabilities": []string{"play", "pause", "toggle", "next", "previous", "seek", "volume", "state", "handoff"}}, &out)
+	err := c.request(ctx, "POST", "/api/v1/connect/heartbeat", map[string]any{"snapshot": snapshot, "remoteEnabled": enabled, "name": name, "version": version, "capabilities": []string{"play", "pause", "toggle", "next", "previous", "seek", "volume", "state", "handoff", "shuffle", "repeat"}}, &out)
 	return out, err
 }
 func (c Client) Players(ctx context.Context) ([]ConnectDevice, error) {

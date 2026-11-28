@@ -235,7 +235,6 @@ func (a *App) startup(ctx context.Context) {
 	a.startJobWorker(ctx)
 	// LAN-сервер для телефона и управления desktop из доверенной Wi-Fi-сети.
 	a.startLANServer()
-	a.startLibrarySync(ctx)
 	a.startCloudSync(ctx)
 }
 

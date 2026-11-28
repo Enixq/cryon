@@ -1,8 +1,9 @@
-import { ConnectDevices } from "../shared/ui/ConnectDevices";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { TouchEvent } from "react";
 import {
   ChevronDown,
+  Volume2,
+  VolumeX,
   Heart,
   ThumbsDown,
   ListMusic,
@@ -19,7 +20,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { usePlayerStore } from "../store/playerStore";
+import { usePlaybackView as usePlayerStore } from "../shared/lib/playbackView";
 import { useUiStore } from "../store/uiStore";
 import { Slider } from "../shared/ui/Slider";
 import { Cover } from "../shared/ui/Cover";
@@ -60,6 +61,13 @@ export function MobileNowPlayingSheet({ open }: { open: boolean }) {
  */
 export function MobileNowPlaying({ open = true }: { open?: boolean }) {
   const {
+    remote,
+    deviceName,
+    unavailable,
+    volume,
+    setVolume,
+    muted,
+    toggleMute,
     queue,
     currentIndex,
     isPlaying,
@@ -357,7 +365,6 @@ export function MobileNowPlaying({ open = true }: { open?: boolean }) {
       <div className="shrink-0 pt-[calc(8px+var(--safe-top))]" style={{ touchAction: "pan-x" }}>
         <div className="mx-auto mb-2 h-1.5 w-10 rounded-full bg-white/20" aria-hidden />
         <div className="flex items-center justify-between px-3">
-          <ConnectDevices />
           <button
             type="button"
             onClick={() =>
@@ -371,12 +378,17 @@ export function MobileNowPlaying({ open = true }: { open?: boolean }) {
             <ChevronDown size={26} />
           </button>
           <button
+            disabled={remote}
             type="button"
             onClick={() => track && useUiStore.getState().openSourcePicker(track)}
             aria-label="Сменить источник трека"
             className="text-xs font-semibold uppercase tracking-wider text-slate-400"
           >
-            {track ? sourceName(track.source) : "Сейчас играет"}
+            {remote
+              ? deviceName + (unavailable ? " · нет связи" : "")
+              : track
+                ? sourceName(track.source)
+                : "Сейчас играет"}
           </button>
           <button
             type="button"
@@ -561,6 +573,22 @@ export function MobileNowPlaying({ open = true }: { open?: boolean }) {
               </button>
             </div>
 
+            <div data-noswipe className="mt-3 flex items-center gap-3">
+              <button aria-label="Без звука" onClick={toggleMute} className="p-2 text-slate-300">
+                {muted || !volume ? <VolumeX size={19} /> : <Volume2 size={19} />}
+              </button>
+              <Slider
+                value={muted ? 0 : volume}
+                max={100}
+                onChange={setVolume}
+                ariaLabel="Громкость устройства воспроизведения"
+                className="flex-1"
+                visibleThumb
+              />
+              <span className="w-8 text-right text-xs tabular-nums text-slate-400">
+                {muted ? 0 : Math.round(volume)}%
+              </span>
+            </div>
             {/* Второстепенные действия */}
             <div
               data-noswipe
@@ -568,6 +596,7 @@ export function MobileNowPlaying({ open = true }: { open?: boolean }) {
             >
               <button
                 type="button"
+                disabled={remote}
                 onClick={() => setEqualizerOpen(true)}
                 className="grid min-h-11 place-items-center rounded-full transition-colors active:bg-white/10 active:text-white"
                 aria-label="Эквалайзер"
@@ -576,6 +605,7 @@ export function MobileNowPlaying({ open = true }: { open?: boolean }) {
               </button>
               <button
                 type="button"
+                disabled={remote}
                 onClick={toggleRadio}
                 className={cn(
                   "grid min-h-11 place-items-center rounded-full transition-colors active:bg-white/10 active:text-white",

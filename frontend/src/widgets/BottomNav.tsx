@@ -1,3 +1,4 @@
+import { ConnectDevices } from "../shared/ui/ConnectDevices";
 import { Home, Library, LayoutGrid, Search, User } from "lucide-react";
 import { NavLink } from "react-router-dom";
 import { cn } from "../shared/lib/cn";
@@ -36,7 +37,10 @@ export function BottomNav() {
             {({ isActive }) => (
               <>
                 <span
-                  className={cn("grid h-8 w-14 place-items-center rounded-full transition-colors", isActive && "animate-nav-pop")}
+                  className={cn(
+                    "grid h-8 w-14 place-items-center rounded-full transition-colors",
+                    isActive && "animate-nav-pop",
+                  )}
                   style={
                     isActive
                       ? {
@@ -53,6 +57,10 @@ export function BottomNav() {
             )}
           </NavLink>
         ))}
+        <div className="flex flex-1 flex-col items-center justify-center gap-1 pb-1.5 pt-2 text-[11px] text-slate-400">
+          <ConnectDevices />
+          <span>Устройства</span>
+        </div>
       </div>
     </nav>
   );

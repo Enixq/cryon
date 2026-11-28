@@ -448,13 +448,19 @@ class CryonPlaybackService : MediaSessionService() {
         maybeRefillRadio()
     }
 
+    private fun cloudCover(value: String): String {
+        val u = android.net.Uri.parse(value)
+        val h = u.host?.lowercase() ?: return ""
+        if (u.scheme != "https" || u.userInfo != null || u.port != -1 || !listOf("ytimg.com","youtube.com","yandex.net","scdn.co","sndcdn.com","userapi.com","vkuserphoto.ru","mzstatic.com").any { h == it || h.endsWith(".$it") }) return ""
+        return u.buildUpon().clearQuery().fragment(null).build().toString().takeIf { it.length <= 2048 } ?: ""
+    }
     private fun cloudSnapshot(): JSONObject {
         val p = player
         val current = queue.getOrNull(queueIndex)
         val tracks = if (current?.optString("source") == "local") emptyList() else queue.filter { it.optString("source") != "local" }.take(200)
         val index = tracks.indexOfFirst { it.optString("id") == current?.optString("id") }
         val output = JSONArray()
-        if (index >= 0) tracks.forEach { t -> output.put(JSONObject().put("service", t.optString("source")).put("trackId", t.optString("id").substringAfter(':')).put("title", t.optString("title")).put("artists", t.optJSONArray("artists") ?: JSONArray().put(t.optString("artist"))).put("duration", t.optDouble("duration", 0.0))) }
+        if (index >= 0) tracks.forEach { t -> output.put(JSONObject().put("service", t.optString("source")).put("trackId", t.optString("id").substringAfter(':')).put("title", t.optString("title")).put("artists", t.optJSONArray("artists") ?: JSONArray().put(t.optString("artist"))).put("duration", t.optDouble("duration", 0.0)).put("coverUrl", cloudCover(t.optString("coverUrl")))) }
         return JSONObject().put("queue", output).put("index", index.coerceAtLeast(0)).put("position", ((p?.currentPosition ?: 0L).coerceAtLeast(0) / 1000.0).coerceAtMost(86400.0)).put("playing", p?.isPlaying == true && output.length() > 0).put("volume", ((p?.volume ?: 1f) * 100).toInt()).put("shuffle", shuffle).put("repeat", repeat)
     }
 
@@ -469,6 +475,8 @@ class CryonPlaybackService : MediaSessionService() {
         when (kind) {
             "pause" -> { keepPlaying = false; p.pause(); done(!p.isPlaying); return }
             "state" -> { done(true); return }
+            "shuffle" -> { shuffle = arguments.optInt("value") == 1; publishState(stateFor(p)); done(true); return }
+            "repeat" -> { repeat = listOf("off","all","one")[arguments.optInt("value").coerceIn(0,2)]; p.repeatMode = if (repeat == "one") Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF; publishState(stateFor(p)); done(true); return }
             "volume" -> { p.volume = arguments.optDouble("value").toFloat().coerceIn(0f, 100f) / 100f; done(true); return }
             "seek" -> { p.seekTo((arguments.optDouble("value").coerceIn(0.0, 86400.0) * 1000).toLong()); done(true); return }
             "play" -> { keepPlaying = true; shouldPlay = true; p.play() }
@@ -484,7 +492,7 @@ class CryonPlaybackService : MediaSessionService() {
                     val t = input.getJSONObject(i)
                     if (t.optString("service") == "local") { done(false); return }
                     val artists = t.optJSONArray("artists") ?: JSONArray()
-                    converted.put(JSONObject().put("id", t.optString("service") + ":" + t.optString("trackId")).put("source", t.optString("service")).put("title", t.optString("title")).put("artists", artists).put("artist", (0 until artists.length()).joinToString(", ") { artists.optString(it) }).put("duration", t.optDouble("duration")).put("playableKind", "stream"))
+                    converted.put(JSONObject().put("id", t.optString("service") + ":" + t.optString("trackId")).put("source", t.optString("service")).put("title", t.optString("title")).put("artists", artists).put("artist", (0 until artists.length()).joinToString(", ") { artists.optString(it) }).put("duration", t.optDouble("duration")).put("coverUrl", cloudCover(t.optString("coverUrl"))).put("playableKind", "stream"))
                 }
                 expected = converted.optJSONObject(index)?.optString("id") ?: run { done(false); return }
                 shouldPlay = state.optBoolean("playing")

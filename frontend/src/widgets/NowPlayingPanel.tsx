@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Heart, ListMusic, Maximize2, Minimize2, Play, X } from "lucide-react";
-import { usePlayerStore } from "../store/playerStore";
+import { usePlaybackView as usePlayerStore } from "../shared/lib/playbackView";
 import { useUiStore } from "../store/uiStore";
 import type { Track } from "../shared/types";
 import { Cover } from "../shared/ui/Cover";
@@ -18,6 +18,7 @@ import { activeLineIndex, type LyricLine } from "../shared/lib/lyrics";
 
 export function NowPlayingPanel({ onClose }: { onClose?: () => void } = {}) {
   const {
+    remote,
     queue,
     currentIndex,
     isPlaying,
@@ -123,7 +124,7 @@ export function NowPlayingPanel({ onClose }: { onClose?: () => void } = {}) {
           >
             Текст
           </button>
-          {bottomTab === "queue" && (
+          {bottomTab === "queue" && !remote && (
             <button onClick={clearQueue} className="ml-auto text-xs text-slate-400">
               Очистить
             </button>
@@ -139,7 +140,7 @@ export function NowPlayingPanel({ onClose }: { onClose?: () => void } = {}) {
                   active={index === currentIndex}
                   playing={isPlaying}
                   onPlay={() => playAt(index)}
-                  onRemove={() => removeFromQueue(item.id)}
+                  onRemove={remote ? undefined : () => removeFromQueue(item.id)}
                 />
               ))}
             </div>
@@ -180,10 +181,7 @@ function LyricsView({
   }, [active]);
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3">
-      <LyricsSources
-        lyrics={lyrics}
-        hasSource={track?.source === "yandex"}
-      />
+      <LyricsSources lyrics={lyrics} hasSource={track?.source === "yandex"} />
       {lyrics.loading ? (
         <LyricsHint text="Загружаем текст…" />
       ) : lyrics.instrumental ? (
@@ -245,7 +243,7 @@ function QueueRow({
   active: boolean;
   playing: boolean;
   onPlay: () => void;
-  onRemove: () => void;
+  onRemove?: () => void;
 }) {
   const coverUrl = useTrackCover(item);
   return (
@@ -290,13 +288,15 @@ function QueueRow({
       )}
       <div className="flex items-center gap-1">
         <TrackQuickActions track={item} />
-        <button
-          onClick={onRemove}
-          className="text-slate-500 opacity-0 transition-opacity hover:text-white group-hover:opacity-100"
-          aria-label="Убрать из очереди"
-        >
-          <X size={14} />
-        </button>
+        {onRemove && (
+          <button
+            onClick={onRemove}
+            className="text-slate-500 opacity-0 transition-opacity hover:text-white group-hover:opacity-100"
+            aria-label="Убрать из очереди"
+          >
+            <X size={14} />
+          </button>
+        )}
       </div>
     </div>
   );

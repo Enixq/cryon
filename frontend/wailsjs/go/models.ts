@@ -47,6 +47,7 @@ export namespace cloud {
 	    service: string;
 	    trackId: string;
 	    title: string;
+	    coverUrl?: string;
 	    artists: string[];
 	    duration: number;
 
@@ -59,6 +60,7 @@ export namespace cloud {
 	        this.service = source["service"];
 	        this.trackId = source["trackId"];
 	        this.title = source["title"];
+	        this.coverUrl = source["coverUrl"];
 	        this.artists = source["artists"];
 	        this.duration = source["duration"];
 	    }

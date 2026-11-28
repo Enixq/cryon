@@ -134,13 +134,13 @@ export function CloudProfiles() {
               disabled={busy}
               onClick={() =>
                 void run(async () => {
-                  setDevices((await App.CloudDevices()) as Device[]);
-                  setShowDevices(true);
+                  if (!showDevices) setDevices((await App.CloudDevices()) as Device[]);
+                  setShowDevices(!showDevices);
                 }, "")
               }
             >
               <Smartphone size={16} />
-              Мои устройства
+              {showDevices ? "Скрыть активные сессии" : "Активные сессии"}
             </button>
             <button
               className={button}
@@ -184,54 +184,58 @@ export function CloudProfiles() {
       )}
       {showDevices && (
         <div className="mt-4 space-y-2">
-          {devices.length === 0 && (
+          {devices.filter((d) => d.status === "active").length === 0 && (
             <p className="text-sm text-slate-400">Нет подключённых устройств</p>
           )}
-          {devices.map((d) => (
-            <div
-              key={d.id}
-              className="flex items-center justify-between gap-3 rounded-xl bg-white/5 p-3 text-sm"
-            >
-              <span>
-                {d.name || "Устройство"}
-                {d.current ? " · это устройство" : ""}
-                <small className="block text-slate-500">
-                  {d.platform} {d.appVersion}
-                  {d.createdAt ? " · подключено " + new Date(d.createdAt).toLocaleDateString() : ""}
-                  {d.lastSeenAt ? " · активность " + new Date(d.lastSeenAt).toLocaleString() : ""}
-                </small>
-                <span className="ml-2 text-slate-500">
-                  {d.status === "active" ? "Подключено" : "Доступ отозван"}
+          {devices
+            .filter((d) => d.status === "active")
+            .map((d) => (
+              <div
+                key={d.id}
+                className="flex items-center justify-between gap-3 rounded-xl bg-white/5 p-3 text-sm"
+              >
+                <span>
+                  {d.name || "Устройство"}
+                  {d.current ? " · это устройство" : ""}
+                  <small className="block text-slate-500">
+                    {d.platform} {d.appVersion}
+                    {d.createdAt
+                      ? " · подключено " + new Date(d.createdAt).toLocaleDateString()
+                      : ""}
+                    {d.lastSeenAt ? " · активность " + new Date(d.lastSeenAt).toLocaleString() : ""}
+                  </small>
+                  <span className="ml-2 text-slate-500">
+                    {d.status === "active" ? "Подключено" : "Доступ отозван"}
+                  </span>
                 </span>
-              </span>
-              <button
-                className="text-fuchsia-300 disabled:text-slate-600"
-                disabled={busy || d.status !== "active"}
-                onClick={() =>
-                  void run(async () => {
-                    await App.CloudRevokeDevice(d.id);
-                    setDevices((await App.CloudDevices()) as Device[]);
-                  }, "Доступ устройства отозван")
-                }
-              >
-                Отключить
-              </button>
-              <button
-                className="text-fuchsia-300"
-                disabled={busy}
-                onClick={() => {
-                  const name = window.prompt("Имя устройства", d.name);
-                  if (name?.trim())
+                <button
+                  className="text-fuchsia-300 disabled:text-slate-600"
+                  disabled={busy || d.status !== "active"}
+                  onClick={() =>
                     void run(async () => {
-                      await App.CloudRenameDevice(d.id, name.trim());
+                      await App.CloudRevokeDevice(d.id);
                       setDevices((await App.CloudDevices()) as Device[]);
-                    }, "Имя сохранено");
-                }}
-              >
-                Переименовать
-              </button>
-            </div>
-          ))}
+                    }, "Доступ устройства отозван")
+                  }
+                >
+                  Отключить
+                </button>
+                <button
+                  className="text-fuchsia-300"
+                  disabled={busy}
+                  onClick={() => {
+                    const name = window.prompt("Имя устройства", d.name);
+                    if (name?.trim())
+                      void run(async () => {
+                        await App.CloudRenameDevice(d.id, name.trim());
+                        setDevices((await App.CloudDevices()) as Device[]);
+                      }, "Имя сохранено");
+                  }}
+                >
+                  Переименовать
+                </button>
+              </div>
+            ))}
         </div>
       )}
       <SavedProfiles />

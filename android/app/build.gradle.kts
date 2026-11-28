@@ -3,7 +3,7 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
-val releaseVersion = (System.getenv("CRYON_RELEASE_VERSION") ?: "v0.2.44").removePrefix("v")
+val releaseVersion = (System.getenv("CRYON_RELEASE_VERSION") ?: "v0.2.45").removePrefix("v")
 val versionParts = releaseVersion.split(".").map { it.toInt() }
 
 android {
