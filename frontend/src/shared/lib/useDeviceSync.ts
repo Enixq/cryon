@@ -28,6 +28,7 @@ export function ownsPlayback(owner: string, id: string, connectedToPeer: boolean
 const disabledKey = "cryon.device.syncDisabled";
 let confirmedPlaybackOwner = "";
 function resetDisconnectedPlayer(): void {
+  localStorage.removeItem("cryon.device.preferLAN");
   confirmedPlaybackOwner = "";
   localStorage.setItem(disabledKey, "1");
   configureNativeAndroidSync({ enabled: false });
@@ -50,6 +51,7 @@ export async function disconnectDeviceSync(): Promise<boolean> {
 }
 
 export async function enableDeviceSync(): Promise<void> {
+  localStorage.setItem("cryon.device.preferLAN", "1");
   const base = apiV1BaseUrl() || "http://127.0.0.1:8899";
   const response = await fetch(base + "/v1/devices/state", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "connect", deviceId: localDeviceId() }), signal: AbortSignal.timeout(5000) });
   if (!response.ok) throw new Error("Не удалось включить управление по Wi-Fi.");
@@ -75,6 +77,7 @@ export async function selectPlaybackDevice(local: boolean): Promise<void> {
 }
 
 export function startDeviceSync(): () => void {
+  if (!configuredBaseUrl() && localStorage.getItem("cryon.device.cloudConnectActive") === "1" && localStorage.getItem("cryon.device.preferLAN") !== "1") return () => {};
   if (!hasApiV1Runtime()) return () => {};
   if (localStorage.getItem(disabledKey) === "1") return () => {};
   const peer = configuredBaseUrl();

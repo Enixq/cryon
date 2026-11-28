@@ -616,6 +616,9 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         CryonPlaybackService.uiForeground = true
+        if (this::webView.isInitialized) {
+            webView.evaluateJavascript("window.dispatchEvent(new Event('cryon:foreground'))", null)
+        }
         if (pendingUpdatePath != null && (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || packageManager.canRequestPackageInstalls())) {
             openUpdateInstaller()
         }

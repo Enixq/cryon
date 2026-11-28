@@ -35,6 +35,8 @@ import { RouteErrorBoundary } from "./ErrorBoundary";
 import { notify } from "../store/notificationStore";
 import { apiV1BaseUrl } from "../shared/api/v1";
 import { useDeviceSync } from "../shared/lib/useDeviceSync";
+import { useCloudLifecycle } from "../shared/lib/useCloudLifecycle";
+import { startCloudConnect } from "../shared/lib/cloudConnect";
 import type { CSSProperties } from "react";
 
 // Ключи запросов, зависящих от подключённых источников: их выдача меняется
@@ -55,6 +57,8 @@ const SOURCE_DEPENDENT_QUERY_KEYS = [
  * правая панель "Сейчас играет" и нижняя панель воспроизведения.
  */
 export function AppLayout() {
+  useCloudLifecycle();
+  useEffect(startCloudConnect, []);
   const location = useLocation();
   const [deviceConnectionRevision, setDeviceConnectionRevision] = useState(0);
   // Реальный движок воспроизведения (mpv или HTML5 <audio>).

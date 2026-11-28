@@ -53,6 +53,11 @@ open class NativePlaybackBridge(private val context: Context) {
     }
 
     @JavascriptInterface
+    fun nativeConfigureConnect(json: String) {
+        if (json.length <= 4096) CryonPlaybackService.command(context, CryonPlaybackService.ACTION_CLOUD_CONNECT) { putExtra(CryonPlaybackService.EXTRA_QUEUE, json) }
+    }
+
+    @JavascriptInterface
     fun nativeResume(commandId: Long) { CryonPlaybackService.command(context, CryonPlaybackService.ACTION_RESUME) { putExtra(CryonPlaybackService.EXTRA_COMMAND_ID, commandId) } }
 
     @JavascriptInterface

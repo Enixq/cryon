@@ -21,6 +21,241 @@ export namespace audiofetcher {
 
 }
 
+export namespace cloud {
+
+	export class Account {
+	    userId: string;
+	    deviceId: string;
+	    login: string;
+	    email: string;
+	    emailVerified: boolean;
+
+	    static createFrom(source: any = {}) {
+	        return new Account(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.userId = source["userId"];
+	        this.deviceId = source["deviceId"];
+	        this.login = source["login"];
+	        this.email = source["email"];
+	        this.emailVerified = source["emailVerified"];
+	    }
+	}
+	export class ConnectTrack {
+	    service: string;
+	    trackId: string;
+	    title: string;
+	    artists: string[];
+	    duration: number;
+
+	    static createFrom(source: any = {}) {
+	        return new ConnectTrack(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.service = source["service"];
+	        this.trackId = source["trackId"];
+	        this.title = source["title"];
+	        this.artists = source["artists"];
+	        this.duration = source["duration"];
+	    }
+	}
+	export class ConnectSnapshot {
+	    queue: ConnectTrack[];
+	    index: number;
+	    position: number;
+	    playing: boolean;
+	    volume: number;
+	    shuffle: boolean;
+	    repeat: string;
+
+	    static createFrom(source: any = {}) {
+	        return new ConnectSnapshot(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.queue = this.convertValues(source["queue"], ConnectTrack);
+	        this.index = source["index"];
+	        this.position = source["position"];
+	        this.playing = source["playing"];
+	        this.volume = source["volume"];
+	        this.shuffle = source["shuffle"];
+	        this.repeat = source["repeat"];
+	    }
+
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class ConnectArguments {
+	    value: number;
+	    snapshot?: ConnectSnapshot;
+
+	    static createFrom(source: any = {}) {
+	        return new ConnectArguments(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.value = source["value"];
+	        this.snapshot = this.convertValues(source["snapshot"], ConnectSnapshot);
+	    }
+
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class ConnectCommand {
+	    id: string;
+	    senderDeviceId: string;
+	    targetDeviceId: string;
+	    kind: string;
+	    arguments: ConnectArguments;
+	    status: string;
+	    result: string;
+	    ownerRevision: number;
+	    // Go type: time
+	    createdAt: any;
+	    // Go type: time
+	    expiresAt: any;
+	    profileId?: string;
+
+	    static createFrom(source: any = {}) {
+	        return new ConnectCommand(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.senderDeviceId = source["senderDeviceId"];
+	        this.targetDeviceId = source["targetDeviceId"];
+	        this.kind = source["kind"];
+	        this.arguments = this.convertValues(source["arguments"], ConnectArguments);
+	        this.status = source["status"];
+	        this.result = source["result"];
+	        this.ownerRevision = source["ownerRevision"];
+	        this.createdAt = this.convertValues(source["createdAt"], null);
+	        this.expiresAt = this.convertValues(source["expiresAt"], null);
+	        this.profileId = source["profileId"];
+	    }
+
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class ConnectDevice {
+	    id: string;
+	    name: string;
+	    platform: string;
+	    version: string;
+	    online: boolean;
+	    remoteEnabled: boolean;
+	    // Go type: time
+	    lastSeenAt: any;
+	    capabilities: string[];
+	    snapshot?: ConnectSnapshot;
+
+	    static createFrom(source: any = {}) {
+	        return new ConnectDevice(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.name = source["name"];
+	        this.platform = source["platform"];
+	        this.version = source["version"];
+	        this.online = source["online"];
+	        this.remoteEnabled = source["remoteEnabled"];
+	        this.lastSeenAt = this.convertValues(source["lastSeenAt"], null);
+	        this.capabilities = source["capabilities"];
+	        this.snapshot = this.convertValues(source["snapshot"], ConnectSnapshot);
+	    }
+
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class ConnectPresence {
+	    deviceId: string;
+	    ownerDeviceId: string;
+	    ownerRevision: number;
+
+	    static createFrom(source: any = {}) {
+	        return new ConnectPresence(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.deviceId = source["deviceId"];
+	        this.ownerDeviceId = source["ownerDeviceId"];
+	        this.ownerRevision = source["ownerRevision"];
+	    }
+	}
+
+
+}
+
 export namespace core {
 
 	export class AccountConnectionStatus {
@@ -43,6 +278,24 @@ export namespace core {
 	        this.accountConnected = source["accountConnected"];
 	        this.canImportLibrary = source["canImportLibrary"];
 	        this.setupHint = source["setupHint"];
+	    }
+	}
+	export class CloudSyncStatus {
+	    state: string;
+	    pending: number;
+	    lastSuccess: string;
+	    message: string;
+
+	    static createFrom(source: any = {}) {
+	        return new CloudSyncStatus(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.state = source["state"];
+	        this.pending = source["pending"];
+	        this.lastSuccess = source["lastSuccess"];
+	        this.message = source["message"];
 	    }
 	}
 	export class DJConfig {
@@ -337,6 +590,26 @@ export namespace core {
 	        this.preferExplicit = source["preferExplicit"];
 	        this.officialOnly = source["officialOnly"];
 	        this.sourcePriority = source["sourcePriority"];
+	    }
+	}
+	export class SavedCloudProfile {
+	    id: string;
+	    name: string;
+	    guest: boolean;
+	    hasSession: boolean;
+	    active: boolean;
+
+	    static createFrom(source: any = {}) {
+	        return new SavedCloudProfile(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.name = source["name"];
+	        this.guest = source["guest"];
+	        this.hasSession = source["hasSession"];
+	        this.active = source["active"];
 	    }
 	}
 	export class SourceStatus {

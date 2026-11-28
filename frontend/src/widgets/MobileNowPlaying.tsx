@@ -1,3 +1,4 @@
+import { ConnectDevices } from "../shared/ui/ConnectDevices";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { TouchEvent } from "react";
 import {
@@ -356,6 +357,7 @@ export function MobileNowPlaying({ open = true }: { open?: boolean }) {
       <div className="shrink-0 pt-[calc(8px+var(--safe-top))]" style={{ touchAction: "pan-x" }}>
         <div className="mx-auto mb-2 h-1.5 w-10 rounded-full bg-white/20" aria-hidden />
         <div className="flex items-center justify-between px-3">
+          <ConnectDevices />
           <button
             type="button"
             onClick={() =>

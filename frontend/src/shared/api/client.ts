@@ -6,6 +6,8 @@ import type { SourceId, Track } from "../types";
 import type { ArtistPage } from "../types";
 import { mapArtistInfo, mapTrack, mapTracks, splitTrackId, toBackendTrack } from "./mappers";
 import { switchBrowserProfile } from "../lib/profileSession";
+import { stopLocalPlayback } from "../lib/localPlayback";
+import { configureNativeAndroidConnect } from "../lib/nativeAndroidPlayer";
 import * as App from "../../../wailsjs/go/main/App";
 import { tracks as mockTracks } from "../../mocks/data";
 import {
@@ -104,6 +106,8 @@ export async function currentAccount(): Promise<LocalAccount | null> {
     : null;
 }
 async function authenticateAccount(action: () => Promise<LocalAccount>): Promise<LocalAccount> {
+  configureNativeAndroidConnect({ enabled: false });
+  await stopLocalPlayback();
   const previous = await App.CloudActiveProfile();
   let account: LocalAccount;
   try {
@@ -131,6 +135,8 @@ export async function loginAccount(login: string, password: string): Promise<Loc
   return authenticateAccount(() => App.LoginAccount(login, password));
 }
 export async function continueAsGuest(): Promise<LocalAccount> {
+  configureNativeAndroidConnect({ enabled: false });
+  await stopLocalPlayback();
   const previous = await App.CloudActiveProfile();
   const account = await App.ContinueAsGuest();
   const next = await App.CloudActiveProfile();
@@ -138,6 +144,8 @@ export async function continueAsGuest(): Promise<LocalAccount> {
   return account;
 }
 export async function logoutAccount(): Promise<void> {
+  configureNativeAndroidConnect({ enabled: false });
+  await stopLocalPlayback();
   if (isWailsRuntime()) {
     const previous = await App.CloudActiveProfile();
     await App.LogoutAccount();

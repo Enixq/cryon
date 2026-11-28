@@ -1,3 +1,4 @@
+import { ConnectDevices } from "../shared/ui/ConnectDevices";
 import {
   Heart,
   ListMusic,
@@ -83,6 +84,7 @@ export function PlayerBar() {
 
   return (
     <footer className="flex h-[88px] shrink-0 items-center gap-3 border-t border-white/5 bg-[#0c0e1a]/90 px-3 backdrop-blur-xl sm:gap-6 sm:px-6">
+      <ConnectDevices />
       {/* Слева: текущий трек. На узких экранах ширина ужимается, чтобы центр
           с транспортом не сжимался и не перекрывался. */}
       <div className="flex min-w-[250px] max-w-[440px] flex-[1_1_360px] items-center gap-2 lg:min-w-[350px]">

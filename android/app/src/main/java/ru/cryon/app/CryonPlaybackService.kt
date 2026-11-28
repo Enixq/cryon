@@ -67,6 +67,7 @@ class CryonPlaybackService : MediaSessionService() {
     private val worker = Executors.newSingleThreadExecutor()
     private val radioWorker = Executors.newSingleThreadExecutor()
     private val syncWorker = Executors.newSingleThreadExecutor()
+    private val cloudConnect by lazy { CloudConnectController(::cloudSnapshot, ::executeCloudCommand) { keepPlaying = false; player?.pause() } }
     private var syncConfig: JSONObject? = null
     private var syncRevision = 0L
     private var syncInflight = false
@@ -297,6 +298,7 @@ class CryonPlaybackService : MediaSessionService() {
                 else playbackPlayer.pause()
             }
             ACTION_QUEUE -> updateQueue(JSONObject(intent.getStringExtra(EXTRA_QUEUE).orEmpty()))
+            ACTION_CLOUD_CONNECT -> cloudConnect.configure(JSONObject(intent.getStringExtra(EXTRA_QUEUE).orEmpty()))
             ACTION_SYNC -> {
                 val config = JSONObject(intent.getStringExtra(EXTRA_QUEUE).orEmpty())
                 if (!config.optBoolean("enabled", true)) {
@@ -318,6 +320,7 @@ class CryonPlaybackService : MediaSessionService() {
             ACTION_NEXT -> skipNext()
             ACTION_PREVIOUS -> { if (playbackPlayer.currentPosition > 3000) playbackPlayer.seekTo(0) else playQueueIndex((queueIndex - 1).coerceAtLeast(0)) }
             ACTION_STOP -> {
+                cloudConnect.configure(JSONObject().put("enabled", false))
                 val endedSession = djSessionId
                 djSessionId = ""
                 if (endedSession.isNotBlank()) feedbackWorker.execute { runCatching { request("/v1/intelligence/end", JSONObject().put("sessionId", endedSession)) } }
@@ -356,6 +359,7 @@ class CryonPlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        cloudConnect.close()
         mediaSession?.let { removeSession(it) }
         mediaSession?.release()
         mediaSession = null
@@ -442,6 +446,64 @@ class CryonPlaybackService : MediaSessionService() {
         }
         maybePreloadNext(p)
         maybeRefillRadio()
+    }
+
+    private fun cloudSnapshot(): JSONObject {
+        val p = player
+        val current = queue.getOrNull(queueIndex)
+        val tracks = if (current?.optString("source") == "local") emptyList() else queue.filter { it.optString("source") != "local" }.take(200)
+        val index = tracks.indexOfFirst { it.optString("id") == current?.optString("id") }
+        val output = JSONArray()
+        if (index >= 0) tracks.forEach { t -> output.put(JSONObject().put("service", t.optString("source")).put("trackId", t.optString("id").substringAfter(':')).put("title", t.optString("title")).put("artists", t.optJSONArray("artists") ?: JSONArray().put(t.optString("artist"))).put("duration", t.optDouble("duration", 0.0))) }
+        return JSONObject().put("queue", output).put("index", index.coerceAtLeast(0)).put("position", ((p?.currentPosition ?: 0L).coerceAtLeast(0) / 1000.0).coerceAtMost(86400.0)).put("playing", p?.isPlaying == true && output.length() > 0).put("volume", ((p?.volume ?: 1f) * 100).toInt()).put("shuffle", shuffle).put("repeat", repeat)
+    }
+
+    private fun executeCloudCommand(command: JSONObject, done: (Boolean) -> Unit) {
+        val p = player ?: run { done(false); return }
+        val kind = command.optString("kind")
+        val arguments = command.optJSONObject("arguments") ?: JSONObject()
+        val previous = currentTrackId
+        var expected = currentTrackId
+        var shouldPlay = p.isPlaying
+        val oldGeneration = generation
+        when (kind) {
+            "pause" -> { keepPlaying = false; p.pause(); done(!p.isPlaying); return }
+            "state" -> { done(true); return }
+            "volume" -> { p.volume = arguments.optDouble("value").toFloat().coerceIn(0f, 100f) / 100f; done(true); return }
+            "seek" -> { p.seekTo((arguments.optDouble("value").coerceIn(0.0, 86400.0) * 1000).toLong()); done(true); return }
+            "play" -> { keepPlaying = true; shouldPlay = true; p.play() }
+            "toggle" -> { keepPlaying = !p.isPlaying; shouldPlay = keepPlaying; if (keepPlaying) p.play() else p.pause() }
+            "next" -> { shouldPlay = true; skipNext() }
+            "previous" -> { shouldPlay = true; if (p.currentPosition > 3000) p.seekTo(0) else playQueueIndex((queueIndex - 1).coerceAtLeast(0)) }
+            "handoff" -> {
+                val state = arguments.optJSONObject("snapshot") ?: run { done(false); return }
+                val input = state.optJSONArray("queue") ?: run { done(false); return }
+                val index = state.optInt("index")
+                val converted = JSONArray()
+                for (i in 0 until input.length()) {
+                    val t = input.getJSONObject(i)
+                    if (t.optString("service") == "local") { done(false); return }
+                    val artists = t.optJSONArray("artists") ?: JSONArray()
+                    converted.put(JSONObject().put("id", t.optString("service") + ":" + t.optString("trackId")).put("source", t.optString("service")).put("title", t.optString("title")).put("artists", artists).put("artist", (0 until artists.length()).joinToString(", ") { artists.optString(it) }).put("duration", t.optDouble("duration")).put("playableKind", "stream"))
+                }
+                expected = converted.optJSONObject(index)?.optString("id") ?: run { done(false); return }
+                shouldPlay = state.optBoolean("playing")
+                updateQueue(JSONObject().put("queue", converted).put("currentIndex", index).put("repeat", state.optString("repeat", "off")).put("shuffle", state.optBoolean("shuffle")).put("radio", false))
+                p.volume = state.optDouble("volume", 68.0).toFloat().coerceIn(0f, 100f) / 100f
+                playQueueIndex(index, shouldPlay, (state.optDouble("position").coerceAtLeast(0.0) * 1000).toLong())
+            }
+            else -> { done(false); return }
+        }
+        val acceptedGeneration = generation
+        val deadline = android.os.SystemClock.elapsedRealtime() + 12000
+        fun observe() {
+            val currentPlayer = player
+            if (currentPlayer == null || generation != acceptedGeneration || android.os.SystemClock.elapsedRealtime() > deadline) { if (kind == "handoff") { keepPlaying = false; currentPlayer?.pause() }; done(false); return }
+            val identityMatches = if (kind == "next") currentTrackId != previous || generation > oldGeneration else currentTrackId == expected
+            if (identityMatches && currentPlayer.playbackState == Player.STATE_READY && currentPlayer.isPlaying == shouldPlay) { publishState(stateFor(currentPlayer)); done(true); return }
+            progressHandler.postDelayed({ observe() }, 100)
+        }
+        observe()
     }
 
     /** The service continues receiving LAN commands when WebView is suspended. */
@@ -794,6 +856,7 @@ class CryonPlaybackService : MediaSessionService() {
         const val ACTION_VOLUME = "ru.cryon.app.action.VOLUME"
         const val ACTION_QUEUE = "ru.cryon.app.action.QUEUE"
         const val ACTION_SYNC = "ru.cryon.app.action.SYNC"
+        const val ACTION_CLOUD_CONNECT = "ru.cryon.app.action.CLOUD_CONNECT"
         const val EXTRA_QUEUE = "queue"
         const val EXTRA_PAYLOAD = "payload"
         const val EXTRA_COMMAND_ID = "commandId"

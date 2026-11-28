@@ -18,33 +18,39 @@ import (
 
 const cloudURLSetting, cloudTokenSetting, cloudCursorSetting = "cloud.url", "cloud.accessToken", "cloud.cursor"
 
-func (a *App) startCloudSync(parent context.Context) {
-	go func() {
-		_ = a.CloudSyncOnce()
-		ticker := time.NewTicker(30 * time.Second)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-parent.Done():
-				return
-			case <-ticker.C:
-				_ = a.CloudSyncOnce()
-			}
-		}
-	}()
-}
-
 // CloudSyncOnce is intentionally callable by the UI and lifecycle worker. It
 // never deletes local data and acknowledges an outbox item only after Cloud
 // accepted it.
-func (a *App) CloudSyncOnce() error {
+func (a *App) CloudSyncOnce() (err error) {
 	a.cloudMu.Lock()
 	defer a.cloudMu.Unlock()
+	if a.profiles != nil {
+		p, profileErr := a.profiles.Active()
+		if profileErr != nil {
+			return profileErr
+		}
+		if p.Guest {
+			return fmt.Errorf("гостевой профиль не синхронизируется")
+		}
+	}
+	a.updateCloudStatus("syncing", "")
+	defer func() {
+		state, message := "synced", ""
+		if err != nil {
+			state, message = "offline", "Нет соединения с Cryon Cloud. Изменения сохранены на устройстве."
+			var status cloud.HTTPError
+			if errors.As(err, &status) && status == 401 {
+				state, message = "auth_required", "Войдите в аккаунт повторно."
+			}
+		}
+		a.updateCloudStatus(state, message)
+	}()
 	if p, ok := a.store.(*profiled.Store); ok {
 		return p.With(func(st store.Store) error { return a.cloudSyncStore(st) })
 	}
 	return a.cloudSyncStore(a.store)
 }
+
 func (a *App) cloudSyncStore(st store.Store) error {
 	if st == nil || a.ctx == nil {
 		return fmt.Errorf("хранилище недоступно")
@@ -64,9 +70,16 @@ func (a *App) cloudSyncStore(st store.Store) error {
 	if !ok {
 		return fmt.Errorf("Cloud доступен только для SQLite")
 	}
-	ctx, cancel := context.WithTimeout(a.ctx, 25*time.Second)
+	parent := a.ctx
+	if a.cloudContext != nil {
+		parent = a.cloudContext
+	}
+	ctx, cancel := context.WithTimeout(parent, 25*time.Second)
 	defer cancel()
 	client := cloud.Client{BaseURL: url, AccessToken: token}
+	client.Extended = true
+	history, _, _ := st.SettingGet(ctx, "cloud.historyEnabled")
+	client.History = history == "true"
 	for {
 		events, err := s.CloudOutboxList(ctx, 50)
 		if err != nil {
@@ -109,6 +122,16 @@ func (a *App) cloudSyncStore(st store.Store) error {
 		}
 	}
 	raw, _, _ := st.SettingGet(ctx, cloudCursorSetting)
+	protocol, _, _ := st.SettingGet(ctx, "cloud.protocolVersion")
+	if protocol != "2" {
+		raw = "0"
+		if err = st.SettingSet(ctx, "cloud.protocolVersion", "2"); err != nil {
+			return err
+		}
+		if err = st.SettingSet(ctx, cloudCursorSetting, "0"); err != nil {
+			return err
+		}
+	}
 	var cursor int64
 	_, _ = fmt.Sscan(raw, &cursor)
 	for {
@@ -117,6 +140,12 @@ func (a *App) cloudSyncStore(st store.Store) error {
 			return err
 		}
 		for _, e := range pulled.Events {
+			if e.EntityType != "favorite" {
+				if err = s.ApplyExtendedCloudEvent(ctx, e); err != nil {
+					return err
+				}
+				continue
+			}
 			var t domain.Track
 			if len(e.Payload) > 0 {
 				if err = json.Unmarshal(e.Payload, &t); err != nil {
@@ -134,6 +163,7 @@ func (a *App) cloudSyncStore(st store.Store) error {
 		}
 		if len(pulled.Events) > 0 && a.platform != nil {
 			a.platform.Emit(favoritesChangedEvent)
+			a.platform.Emit("cloud:data-changed")
 		}
 		if !pulled.HasMore {
 			break

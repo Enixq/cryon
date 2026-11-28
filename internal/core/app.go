@@ -99,6 +99,15 @@ type App struct {
 	profileEpoch        uint64
 	profileGate         sync.RWMutex
 	cloudMu             sync.Mutex
+	cloudSignalMu       sync.Mutex
+	cloudWake           chan struct{}
+	cloudStart          sync.Once
+	cloudContext        context.Context
+	cloudCancel         context.CancelFunc
+	cloudWatchCancel    context.CancelFunc
+	cloudWorkers        sync.WaitGroup
+	cloudStatusMu       sync.Mutex
+	cloudStatus         CloudSyncStatus
 	profiles            *profiles.Manager
 	profileDir          string
 	dj                  djState
@@ -778,6 +787,10 @@ func (a *App) shutdown(_ context.Context) {
 		a.player.Shutdown()
 	}
 	if a.store != nil {
+		if a.cloudCancel != nil {
+			a.cloudCancel()
+			a.cloudWorkers.Wait()
+		}
 		_ = a.store.Close()
 	}
 }

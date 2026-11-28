@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/google/uuid"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"Cryon2/internal/domain"
@@ -19,13 +21,15 @@ import (
 // Store — реализация store.Store на SQLite.
 // На desktop используется pure Go-драйвер, на Android — нативный SQLite.
 type Store struct {
-	dbPath string
-	db     *sql.DB
+	dbPath         string
+	db             *sql.DB
+	commandMu      sync.Mutex
+	activeCommands map[string]bool
 }
 
 var _ store.Store = (*Store)(nil)
 
-const coreSchemaVersion = 6
+const coreSchemaVersion = 7
 
 // New подготавливает путь к БД в каталоге данных приложения.
 func New(appName string) (*Store, error) {
@@ -58,6 +62,16 @@ func (s *Store) Init(ctx context.Context) error {
 		return err
 	}
 	if err := s.migrateCloudSecrets(ctx); err != nil {
+		_ = db.Close()
+		s.db = nil
+		return err
+	}
+	if err := s.initConnectCommands(ctx); err != nil {
+		_ = db.Close()
+		s.db = nil
+		return err
+	}
+	if err := s.initExtendedCloud(ctx); err != nil {
 		_ = db.Close()
 		s.db = nil
 		return err
@@ -914,7 +928,7 @@ func (s *Store) PlaylistCreate(ctx context.Context, title, description string) (
 		return domain.UserPlaylist{}, errors.New("sqlite store не инициализирован")
 	}
 	now := time.Now().UnixMilli()
-	id := fmt.Sprintf("pl_%d", now)
+	id := uuid.NewString()
 	_, err := s.db.ExecContext(
 		ctx,
 		`INSERT INTO playlists(id, title, description, created_at) VALUES(?, ?, ?, ?);`,
@@ -940,7 +954,7 @@ func (s *Store) PlaylistList(ctx context.Context) ([]domain.UserPlaylist, error)
 		SELECT p.id, p.title, p.description, p.created_at,
 		       (SELECT COUNT(*) FROM playlist_tracks pt WHERE pt.playlist_id = p.id) AS track_count
 		FROM playlists p
-		ORDER BY p.created_at DESC;
+		ORDER BY p.sort_order ASC,p.created_at DESC,p.id ASC;
 	`)
 	if err != nil {
 		return nil, err
@@ -1180,6 +1194,7 @@ func (s *Store) ResetAllData(ctx context.Context) error {
 	defer func() { _ = tx.Rollback() }()
 
 	tables := []string{
+		"cloud_outbox", "cloud_inbox_events", "cloud_entity_tombstones", "cloud_command_receipts", "cloud_taste_signals", "cloud_behavior_events",
 		"dj_plans", "dj_candidates", "dj_feedback", "dj_sessions",
 		"library_entries", "library_clock",
 		"history",
@@ -1193,10 +1208,18 @@ func (s *Store) ResetAllData(ctx context.Context) error {
 		"reco_cache",
 		"notifications",
 	}
+	// A local factory reset must not turn the new projection triggers into
+	// account-wide delete commands when the user signs in again.
+	if _, err = tx.ExecContext(ctx, `UPDATE cloud_apply_context SET active=1 WHERE id=1`); err != nil {
+		return err
+	}
 	for _, t := range tables {
 		if _, err := tx.ExecContext(ctx, fmt.Sprintf(`DELETE FROM %s;`, t)); err != nil {
 			return fmt.Errorf("сброс таблицы %s: %w", t, err)
 		}
+	}
+	if _, err = tx.ExecContext(ctx, `UPDATE cloud_apply_context SET active=0 WHERE id=1`); err != nil {
+		return err
 	}
 	return tx.Commit()
 }

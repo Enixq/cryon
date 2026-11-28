@@ -202,8 +202,15 @@ jobs:
       - name: Include third-party notices
         run: cat docs/third-party/NOTICE.md docs/third-party/*-LICENSE > "dist/Cryon2-${RELEASE_VERSION}-NOTICE.txt"
 
+      - name: Require release notes and include implementation report
+        run: |
+          test -s "docs/releases/${RELEASE_VERSION}-notes.md"
+          test -s "docs/releases/${RELEASE_VERSION}-report.md"
+          cp "docs/releases/${RELEASE_VERSION}-report.md" "dist/Cryon2-${RELEASE_VERSION}-REPORT.md"
+
       - name: Create release
         uses: softprops/action-gh-release@v2
         with:
-          generate_release_notes: true
+          body_path: docs/releases/${{ env.RELEASE_VERSION }}-notes.md
+          generate_release_notes: false
           files: dist/*

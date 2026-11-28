@@ -8,6 +8,7 @@ import (
 	"Cryon2/internal/store"
 	"Cryon2/internal/store/profiled"
 	"Cryon2/internal/store/sqlite"
+	"Cryon2/internal/update"
 	"context"
 	"fmt"
 	"os"
@@ -102,6 +103,10 @@ func (a *App) selectCloudProfile(p profiles.Profile) error {
 		return err
 	}
 	a.profileEpoch++
+	a.cancelCloudWatch()
+	a.cloudStatusMu.Lock()
+	a.cloudStatus = CloudSyncStatus{}
+	a.cloudStatusMu.Unlock()
 	a.vkWebLogin.Lock()
 	if attempt := a.vkWebLogin.current; attempt != nil {
 		attempt.cancel()
@@ -132,7 +137,7 @@ func (a *App) CloudLogin(base, login, email, password string, register bool) err
 		return fmt.Errorf("profiles unavailable")
 	}
 	base = strings.TrimRight(strings.TrimSpace(base), "/")
-	session, err := (cloud.Client{BaseURL: base}).Authenticate(a.ctx, register, cloud.Credentials{Login: login, Email: email, Password: password, Device: "Cryon", Platform: runtime.GOOS})
+	session, err := (cloud.Client{BaseURL: base}).Authenticate(a.ctx, register, cloud.Credentials{Login: login, Email: email, Password: password, Device: "Cryon", Platform: runtime.GOOS, AppVersion: update.Version, InstallationID: a.profiles.InstallationID()})
 	if err != nil {
 		return err
 	}
@@ -173,9 +178,17 @@ func (a *App) CloudLogin(base, login, email, password string, register bool) err
 			return err
 		}
 	}
+	// The account endpoint is available on v0.2.43 servers too; newer servers
+	// additionally return email. Keep cached email when talking to an older API.
+	if account, e := (cloud.Client{BaseURL: base, AccessToken: session.AccessToken}).Account(a.ctx); e == nil && account.UserID == session.UserID && account.Email != "" {
+		if err = st.SettingSet(a.ctx, "cloud.email", account.Email); err != nil {
+			return err
+		}
+	}
 	if err = a.selectCloudProfile(target); err != nil {
 		return err
 	}
+	a.wakeCloudSync()
 	return nil
 }
 func (a *App) CloudLogout() error {
@@ -241,7 +254,11 @@ func (a *App) CloudImportGuestFavorites() error {
 		return err
 	}
 	defer st.Close()
-	return st.ImportCloudFavorites(a.ctx, tracks)
+	if err := st.ImportCloudFavorites(a.ctx, tracks); err != nil {
+		return err
+	}
+	a.wakeCloudSync()
+	return nil
 }
 
 func (a *App) reloadProfileSources() {

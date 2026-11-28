@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -25,14 +26,30 @@ import (
 //go:embed migrations/001_init.sql
 var initialSchema string
 
-type server struct{ db *pgxpool.Pool }
+//go:embed migrations/002_connect.sql
+var connectSchema string
+
+//go:embed migrations/003_account_access.sql
+var accountSchema string
+
+//go:embed migrations/004_extended_sync.sql
+var extendedSchema string
+
+type server struct {
+	db         *pgxpool.Pool
+	mailer     mailSender
+	mailOnce   sync.Once
+	mailQueue  chan string
+	mailCancel context.CancelFunc
+}
 type credentials struct {
-	Login      string `json:"login"`
-	Email      string `json:"email"`
-	Password   string `json:"password"`
-	Device     string `json:"deviceName"`
-	Platform   string `json:"platform"`
-	AppVersion string `json:"appVersion"`
+	InstallationID *uuid.UUID `json:"installationId,omitempty"`
+	Login          string     `json:"login"`
+	Email          string     `json:"email"`
+	Password       string     `json:"password"`
+	Device         string     `json:"deviceName"`
+	Platform       string     `json:"platform"`
+	AppVersion     string     `json:"appVersion"`
 }
 type authResponse struct {
 	AccessToken  string    `json:"accessToken"`
@@ -67,7 +84,7 @@ func main() {
 	defer db.Close()
 	for attempt := 0; attempt < 30; attempt++ {
 		migrationCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		_, err = db.Exec(migrationCtx, initialSchema)
+		_, err = db.Exec(migrationCtx, initialSchema+connectSchema+accountSchema+extendedSchema)
 		cancel()
 		if err == nil {
 			break
@@ -77,21 +94,8 @@ func main() {
 		}
 		time.Sleep(time.Second)
 	}
-	s := &server{db: db}
-	r := chi.NewRouter()
-	r.Get("/health/live", func(w http.ResponseWriter, _ *http.Request) { write(w, 200, map[string]any{"ok": true}) })
-	r.Get("/health/ready", s.ready)
-	r.Route("/api/v1", func(r chi.Router) {
-		r.With(authLimits).Post("/auth/register", s.register)
-		r.With(authLimits).Post("/auth/login", s.login)
-		r.With(authLimits).Post("/auth/refresh", s.refresh)
-		r.With(s.auth).Get("/account", s.account)
-		r.With(s.auth).Get("/devices", s.devices)
-		r.With(s.auth).Delete("/devices/{id}", s.revokeDevice)
-		r.With(s.auth).Post("/auth/logout", s.logout)
-		r.With(s.auth).Post("/sync/push", s.push)
-		r.With(s.auth).Get("/sync/pull", s.pull)
-	})
+	s := &server{db: db, mailer: configuredMailer()}
+	r := s.routes()
 	addr := os.Getenv("LISTEN_ADDR")
 	if addr == "" {
 		addr = ":8080"
@@ -131,7 +135,7 @@ func (s *server) register(w http.ResponseWriter, r *http.Request) {
 		write(w, 409, map[string]any{"error": "account already exists"})
 		return
 	}
-	_, err = tx.Exec(r.Context(), `INSERT INTO devices(id,user_id,name,platform,app_version) VALUES($1,$2,$3,$4,$5)`, did, uid, in.Device, in.Platform, in.AppVersion)
+	_, err = tx.Exec(r.Context(), `INSERT INTO devices(id,user_id,name,platform,app_version,installation_id) VALUES($1,$2,$3,$4,$5,$6)`, did, uid, in.Device, in.Platform, in.AppVersion, in.InstallationID)
 	if err != nil {
 		write(w, 500, nil)
 		return
@@ -154,7 +158,7 @@ func (s *server) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	did := uuid.New()
-	if _, err := s.db.Exec(r.Context(), `INSERT INTO devices(id,user_id,name,platform,app_version) VALUES($1,$2,$3,$4,$5)`, did, uid, in.Device, in.Platform, in.AppVersion); err != nil {
+	if err := s.db.QueryRow(r.Context(), `INSERT INTO devices(id,user_id,name,platform,app_version,installation_id) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(user_id,installation_id) WHERE installation_id IS NOT NULL DO UPDATE SET status='active',last_seen_at=now(),app_version=excluded.app_version RETURNING id`, did, uid, in.Device, in.Platform, in.AppVersion, in.InstallationID).Scan(&did); err != nil {
 		write(w, 500, nil)
 		return
 	}
@@ -217,7 +221,13 @@ type userKey struct{}
 type deviceKey struct{}
 
 func (s *server) account(w http.ResponseWriter, r *http.Request) {
-	write(w, 200, map[string]any{"userId": r.Context().Value(userKey{}), "deviceId": r.Context().Value(deviceKey{})})
+	var login, email string
+	var verified bool
+	if err := s.db.QueryRow(r.Context(), `SELECT login,email,email_verified FROM users WHERE id=$1`, r.Context().Value(userKey{})).Scan(&login, &email, &verified); err != nil {
+		write(w, 503, nil)
+		return
+	}
+	write(w, 200, map[string]any{"userId": r.Context().Value(userKey{}), "deviceId": r.Context().Value(deviceKey{}), "login": login, "email": email, "emailVerified": verified})
 }
 func (s *server) logout(w http.ResponseWriter, r *http.Request) {
 	v := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
@@ -227,7 +237,7 @@ func (s *server) logout(w http.ResponseWriter, r *http.Request) {
 }
 func (s *server) devices(w http.ResponseWriter, r *http.Request) {
 	uid := r.Context().Value(userKey{}).(uuid.UUID)
-	rows, err := s.db.Query(r.Context(), `SELECT id,name,platform,app_version,status,last_seen_at FROM devices WHERE user_id=$1 ORDER BY created_at`, uid)
+	rows, err := s.db.Query(r.Context(), `SELECT id,name,platform,app_version,status,last_seen_at,created_at FROM devices WHERE user_id=$1 ORDER BY created_at`, uid)
 	if err != nil {
 		write(w, 500, nil)
 		return
@@ -237,12 +247,12 @@ func (s *server) devices(w http.ResponseWriter, r *http.Request) {
 	for rows.Next() {
 		var id uuid.UUID
 		var name, platform, version, status string
-		var seen time.Time
-		if err = rows.Scan(&id, &name, &platform, &version, &status, &seen); err != nil {
+		var seen, created time.Time
+		if err = rows.Scan(&id, &name, &platform, &version, &status, &seen, &created); err != nil {
 			write(w, 500, nil)
 			return
 		}
-		result = append(result, map[string]any{"id": id, "name": name, "platform": platform, "appVersion": version, "status": status, "lastSeenAt": seen})
+		result = append(result, map[string]any{"id": id, "name": name, "platform": platform, "appVersion": version, "status": status, "lastSeenAt": seen, "createdAt": created, "current": id == r.Context().Value(deviceKey{}).(uuid.UUID)})
 	}
 	write(w, 200, result)
 }
@@ -278,7 +288,7 @@ func (s *server) push(w http.ResponseWriter, r *http.Request) {
 	defer tx.Rollback(r.Context())
 	acks := make([]uuid.UUID, 0, len(in.Events))
 	for _, e := range in.Events {
-		if e.EventID == uuid.Nil || e.EntityType != "favorite" || (e.Operation != "add" && e.Operation != "remove" && e.Operation != "import") || e.Service == "" || e.TrackID == "" || len(e.Service) > 64 || len(e.TrackID) > 2048 {
+		if !validSyncEvent(e) {
 			write(w, 422, map[string]any{"error": "invalid event"})
 			return
 		}
@@ -314,7 +324,11 @@ func (s *server) push(w http.ResponseWriter, r *http.Request) {
 			write(w, 500, nil)
 			return
 		}
-		_, err = tx.Exec(r.Context(), `INSERT INTO favorite_state(user_id,service,track_id,deleted,payload,server_sequence) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(user_id,service,track_id) DO UPDATE SET deleted=excluded.deleted,payload=excluded.payload,server_sequence=excluded.server_sequence WHERE favorite_state.server_sequence < excluded.server_sequence`, uid, e.Service, e.TrackID, e.Operation == "remove", e.Payload, seq)
+		if e.EntityType == "favorite" {
+			_, err = tx.Exec(r.Context(), `INSERT INTO favorite_state(user_id,service,track_id,deleted,payload,server_sequence) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(user_id,service,track_id) DO UPDATE SET deleted=excluded.deleted,payload=excluded.payload,server_sequence=excluded.server_sequence WHERE favorite_state.server_sequence < excluded.server_sequence`, uid, e.Service, e.TrackID, e.Operation == "remove", e.Payload, seq)
+		} else {
+			_, err = tx.Exec(r.Context(), `INSERT INTO cloud_entity_state(user_id,entity_type,entity_key,deleted,payload,server_sequence) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(user_id,entity_type,entity_key) DO UPDATE SET deleted=excluded.deleted,payload=excluded.payload,server_sequence=excluded.server_sequence WHERE cloud_entity_state.server_sequence<excluded.server_sequence`, uid, e.EntityType, e.TrackID, e.Operation == "remove", e.Payload, seq)
+		}
 		if err != nil {
 			write(w, 500, nil)
 			return
@@ -331,7 +345,8 @@ func (s *server) pull(w http.ResponseWriter, r *http.Request) {
 	uid := r.Context().Value(userKey{}).(uuid.UUID)
 	var cursor int64
 	_, _ = fmt.Sscan(r.URL.Query().Get("cursor"), &cursor)
-	rows, err := s.db.Query(r.Context(), `SELECT event_id,entity_type,service,track_id,operation,payload,server_sequence FROM sync_events WHERE user_id=$1 AND server_sequence>$2 ORDER BY server_sequence LIMIT 100`, uid, cursor)
+	extended, history := syncSelection(r)
+	rows, err := s.db.Query(r.Context(), `SELECT event_id,entity_type,service,track_id,operation,payload,server_sequence FROM sync_events WHERE user_id=$1 AND server_sequence>$2 AND (entity_type='favorite' OR ($3 AND (entity_type<>'history' OR $4))) ORDER BY server_sequence LIMIT 100`, uid, cursor, extended, history)
 	if err != nil {
 		write(w, 500, nil)
 		return
@@ -404,4 +419,38 @@ func verify(stored, p string) bool {
 	}
 	expected := argon2.IDKey([]byte(p), salt, 2, 64*1024, 1, 32)
 	return subtle.ConstantTimeCompare(got, expected) == 1
+}
+
+func (s *server) routes() http.Handler {
+	r := chi.NewRouter()
+	r.Get("/health/live", func(w http.ResponseWriter, _ *http.Request) { write(w, 200, map[string]any{"ok": true}) })
+	r.Get("/health/ready", s.ready)
+	r.Route("/api/v1", func(r chi.Router) {
+		r.With(authLimits).Post("/auth/register", s.register)
+		r.With(authLimits).Post("/auth/login", s.login)
+		r.With(authLimits).Post("/auth/refresh", s.refresh)
+		r.With(authLimits).Post("/auth/recovery/request", s.requestRecovery)
+		r.With(authLimits).Post("/auth/recovery/confirm", s.confirmRecovery)
+		r.With(s.auth, authLimits).Post("/account/email/request", s.requestEmailVerification)
+		r.With(s.auth, authLimits).Post("/account/email/confirm", s.confirmEmail)
+		r.With(s.auth, authLimits).Post("/account/password", s.changePassword)
+		r.With(s.auth).Get("/account", s.account)
+		r.With(s.auth).Get("/devices", s.devices)
+		r.With(s.auth).Delete("/devices/{id}", s.revokeDevice)
+		r.With(s.auth).Patch("/devices/{id}", s.renameDevice)
+		r.With(s.auth).Post("/auth/logout", s.logout)
+		r.With(s.auth).Post("/sync/push", s.push)
+		r.With(s.auth).Get("/sync/pull", s.pull)
+		r.With(s.auth).Get("/sync/wait", s.waitSync)
+		r.Route("/connect", func(r chi.Router) {
+			r.Use(s.auth, playerLimits)
+			r.Post("/heartbeat", s.heartbeat)
+			r.Get("/players", s.players)
+			r.Post("/commands", s.createPlayerCommand)
+			r.Get("/commands", s.pollPlayerCommands)
+			r.Get("/commands/{id}", s.playerCommandStatus)
+			r.Post("/commands/{id}/ack", s.ackPlayerCommand)
+		})
+	})
+	return r
 }

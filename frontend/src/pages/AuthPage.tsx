@@ -1,6 +1,7 @@
 import { FormEvent, useState } from "react";
 import { LogIn, UserPlus } from "lucide-react";
 import { LogoMark } from "../shared/ui/Logo";
+import { AccountRecovery, SavedProfiles } from "../shared/ui/AccountAccess";
 import { continueAsGuest, loginAccount, registerAccount } from "../shared/api/client";
 
 type Props = { onAuthenticated: () => void };
@@ -56,6 +57,7 @@ export function AuthPage({ onAuthenticated }: Props) {
         <p className="mt-2 text-sm text-white/55">
           Войдите в Cryon, чтобы синхронизировать избранное между устройствами.
         </p>
+        <SavedProfiles />
         <form className="mt-6 space-y-4" onSubmit={submit}>
           {mode === "register" && (
             <input
@@ -103,6 +105,7 @@ export function AuthPage({ onAuthenticated }: Props) {
             {busy ? "Подождите…" : mode === "login" ? "Войти" : "Создать аккаунт"}
           </button>
         </form>
+        {mode === "login" && <AccountRecovery />}
         <button
           disabled={busy}
           onClick={guest}

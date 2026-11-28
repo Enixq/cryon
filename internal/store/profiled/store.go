@@ -4,14 +4,16 @@ package profiled
 import (
 	"Cryon2/internal/domain"
 	"Cryon2/internal/store"
+	"Cryon2/internal/store/sqlite"
 	"context"
 	"sync"
 	"time"
 )
 
 type Store struct {
-	mu      sync.RWMutex
-	current store.Store
+	mu               sync.RWMutex
+	current          store.Store
+	onFavoriteCommit func()
 }
 
 func New(s store.Store) *Store { return &Store{current: s} }
@@ -40,12 +42,27 @@ func (s *Store) Close() error { s.mu.RLock(); defer s.mu.RUnlock(); return s.cur
 func (s *Store) FavoriteAdd(ctx context.Context, t domain.Track) error {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return s.current.FavoriteAdd(ctx, t)
+	err := s.current.FavoriteAdd(ctx, t)
+	if err == nil && s.onFavoriteCommit != nil {
+		s.onFavoriteCommit()
+	}
+	return err
 }
 func (s *Store) FavoriteRemove(ctx context.Context, service domain.ServiceID, trackID string) error {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return s.current.FavoriteRemove(ctx, service, trackID)
+	err := s.current.FavoriteRemove(ctx, service, trackID)
+	if err == nil && s.onFavoriteCommit != nil {
+		s.onFavoriteCommit()
+	}
+	return err
+}
+
+// The callback must not block or re-enter the store. It runs after commit.
+func (s *Store) SetOnFavoriteCommit(fn func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.onFavoriteCommit = fn
 }
 func (s *Store) FavoriteList(ctx context.Context) ([]domain.Track, error) {
 	s.mu.RLock()
@@ -70,7 +87,11 @@ func (s *Store) SettingGet(ctx context.Context, key string) (string, bool, error
 func (s *Store) SettingSet(ctx context.Context, key string, value string) error {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return s.current.SettingSet(ctx, key, value)
+	err := s.current.SettingSet(ctx, key, value)
+	if err == nil && s.onFavoriteCommit != nil && (sqlite.CloudPreferenceKey(key) || key == "reco.feedback" || key == "intelligence.private.reactions") {
+		s.onFavoriteCommit()
+	}
+	return err
 }
 func (s *Store) RecoCacheGet(ctx context.Context, key string) (string, bool, error) {
 	s.mu.RLock()
@@ -110,7 +131,11 @@ func (s *Store) LocalTrackList(ctx context.Context) ([]store.LocalTrackRow, erro
 func (s *Store) HistoryAdd(ctx context.Context, t domain.Track) error {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return s.current.HistoryAdd(ctx, t)
+	err := s.current.HistoryAdd(ctx, t)
+	if err == nil && s.onFavoriteCommit != nil {
+		s.onFavoriteCommit()
+	}
+	return err
 }
 func (s *Store) HistoryList(ctx context.Context, limit int) ([]store.HistoryRow, error) {
 	s.mu.RLock()
@@ -120,7 +145,11 @@ func (s *Store) HistoryList(ctx context.Context, limit int) ([]store.HistoryRow,
 func (s *Store) HistoryClear(ctx context.Context) error {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return s.current.HistoryClear(ctx)
+	err := s.current.HistoryClear(ctx)
+	if err == nil && s.onFavoriteCommit != nil {
+		s.onFavoriteCommit()
+	}
+	return err
 }
 func (s *Store) NotificationAdd(ctx context.Context, n store.NotificationRow) error {
 	s.mu.RLock()
@@ -150,7 +179,11 @@ func (s *Store) NotificationClear(ctx context.Context) error {
 func (s *Store) PlaylistCreate(ctx context.Context, title, description string) (domain.UserPlaylist, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return s.current.PlaylistCreate(ctx, title, description)
+	value, err := s.current.PlaylistCreate(ctx, title, description)
+	if err == nil && s.onFavoriteCommit != nil {
+		s.onFavoriteCommit()
+	}
+	return value, err
 }
 func (s *Store) PlaylistList(ctx context.Context) ([]domain.UserPlaylist, error) {
 	s.mu.RLock()
@@ -160,12 +193,20 @@ func (s *Store) PlaylistList(ctx context.Context) ([]domain.UserPlaylist, error)
 func (s *Store) PlaylistUpdate(ctx context.Context, id, title, description string) error {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return s.current.PlaylistUpdate(ctx, id, title, description)
+	err := s.current.PlaylistUpdate(ctx, id, title, description)
+	if err == nil && s.onFavoriteCommit != nil {
+		s.onFavoriteCommit()
+	}
+	return err
 }
 func (s *Store) PlaylistDelete(ctx context.Context, id string) error {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return s.current.PlaylistDelete(ctx, id)
+	err := s.current.PlaylistDelete(ctx, id)
+	if err == nil && s.onFavoriteCommit != nil {
+		s.onFavoriteCommit()
+	}
+	return err
 }
 func (s *Store) PlaylistTracks(ctx context.Context, playlistID string) ([]domain.Track, error) {
 	s.mu.RLock()
@@ -175,17 +216,29 @@ func (s *Store) PlaylistTracks(ctx context.Context, playlistID string) ([]domain
 func (s *Store) PlaylistAddTrack(ctx context.Context, playlistID string, t domain.Track) error {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return s.current.PlaylistAddTrack(ctx, playlistID, t)
+	err := s.current.PlaylistAddTrack(ctx, playlistID, t)
+	if err == nil && s.onFavoriteCommit != nil {
+		s.onFavoriteCommit()
+	}
+	return err
 }
 func (s *Store) PlaylistRemoveTrack(ctx context.Context, playlistID string, service domain.ServiceID, trackID string) error {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return s.current.PlaylistRemoveTrack(ctx, playlistID, service, trackID)
+	err := s.current.PlaylistRemoveTrack(ctx, playlistID, service, trackID)
+	if err == nil && s.onFavoriteCommit != nil {
+		s.onFavoriteCommit()
+	}
+	return err
 }
 func (s *Store) PlaylistReorder(ctx context.Context, playlistID string, keys []store.PlaylistTrackKey) error {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return s.current.PlaylistReorder(ctx, playlistID, keys)
+	err := s.current.PlaylistReorder(ctx, playlistID, keys)
+	if err == nil && s.onFavoriteCommit != nil {
+		s.onFavoriteCommit()
+	}
+	return err
 }
 func (s *Store) ResetAllData(ctx context.Context) error {
 	s.mu.RLock()

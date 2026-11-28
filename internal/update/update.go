@@ -18,7 +18,7 @@ import (
 	"golang.org/x/mod/semver"
 )
 
-var Version = "v0.2.15"
+var Version = "v0.2.44"
 
 const releasesURL = "https://api.github.com/repos/Enixq/cryon/releases/latest"
 const maxDownloadSize = 300 << 20

@@ -17,9 +17,9 @@ export type NativePlaybackState = {
 };
 
 type NativeAndroidBridge = {
-	openVKLogin?: (sessionId: string) => void;
-	openVKFreshLogin?: (sessionId: string) => void;
-	openVKWebsite?: () => void;
+  openVKLogin?: (sessionId: string) => void;
+  openVKFreshLogin?: (sessionId: string) => void;
+  openVKWebsite?: () => void;
   nativeDownload?: (url: string) => string;
   nativeDeleteDownload?: (key: string) => boolean;
   nativeDownloadStatus?: (ticket: string) => string;
@@ -45,6 +45,7 @@ type NativeAndroidBridge = {
   nativeSetQueue?: (json: string) => void;
   nativeGetState?: () => string;
   nativeConfigureSync?: (json: string) => void;
+  nativeConfigureConnect?: (json: string) => void;
 };
 
 declare global {
@@ -75,6 +76,9 @@ export function updateNativeAndroidQueue(state: object): void {
 }
 export function configureNativeAndroidSync(state: object): void {
   bridge()?.nativeConfigureSync?.(JSON.stringify(state));
+}
+export function configureNativeAndroidConnect(state: object): void {
+  bridge()?.nativeConfigureConnect?.(JSON.stringify(state));
 }
 
 export function playNativeAndroidTrack(

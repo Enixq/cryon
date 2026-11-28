@@ -142,6 +142,7 @@ export function useAudioEngine() {
   };
 
   const recordPlaybackStarted = (startedTrack: NonNullable<typeof track>) => {
+    window.dispatchEvent(new CustomEvent("cryon:playback-started", { detail: startedTrack.id }));
     const switched = fallbackSessionRef.current.started(startedTrack);
     if (switched) {
       recordPlaybackDiagnostic("fallback", switched.from, switched.position, switched.reason, startedTrack.source, switched.searchMs);

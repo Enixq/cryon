@@ -17,6 +17,7 @@ import {
 } from "../shared/api/client";
 import { pluralWithCount } from "../shared/lib/format";
 import { deriveRecommendations, deriveSmartPlaylists } from "../shared/lib/recommendations";
+import * as App from "../../wailsjs/go/main/App";
 
 export function PlaylistsPage() {
   const navigate = useNavigate();
@@ -62,6 +63,10 @@ export function PlaylistsPage() {
   });
 
   const canCreate = title.trim().length > 0 && !createMutation.isPending;
+  const orderMutation = useMutation({
+    mutationFn: (ids: string[]) => App.CloudOrderPlaylists(ids),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["playlists"] }),
+  });
   // Обе подборки считаются перебором истории (до 300 записей) и избранного,
   // поэтому пересчитываем их только при смене данных, а не на каждый рендер
   // (страница перерисовывается на ввод в форме создания плейлиста).
@@ -155,17 +160,37 @@ export function PlaylistsPage() {
           </div>
         ) : (
           <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 xl:grid-cols-4">
-            {playlists.map((p) => (
-              <UserPlaylistCard
-                key={p.id}
-                playlist={p}
-                onOpen={() => navigate(`/playlists/${p.id}`)}
-                onDelete={() => deleteMutation.mutate(p.id)}
-              />
+            {playlists.map((p, index) => (
+              <div key={p.id}>
+                <UserPlaylistCard
+                  key={p.id}
+                  playlist={p}
+                  onOpen={() => navigate(`/playlists/${p.id}`)}
+                  onDelete={() => deleteMutation.mutate(p.id)}
+                />
+                {index > 0 && (
+                  <button
+                    className="mt-2 text-xs text-slate-400 hover:text-fuchsia-300 disabled:opacity-40"
+                    disabled={orderMutation.isPending}
+                    onClick={() => {
+                      const ids = playlists.map((p) => p.id);
+                      [ids[index - 1], ids[index]] = [ids[index], ids[index - 1]];
+                      orderMutation.mutate(ids);
+                    }}
+                  >
+                    Переместить выше
+                  </button>
+                )}
+              </div>
             ))}
           </div>
         )}
       </section>
+      {orderMutation.isError && (
+        <p role="alert" className="text-sm text-rose-300">
+          Не удалось сохранить порядок плейлистов.
+        </p>
+      )}
 
       {/* Рекомендованные подборки */}
       <section>
@@ -270,7 +295,9 @@ function UserPlaylistCard({
           <Trash2 size={15} />
         </button>
       )}
-      <strong className="mt-3 truncate text-[15px] font-semibold text-white">{playlist.title}</strong>
+      <strong className="mt-3 truncate text-[15px] font-semibold text-white">
+        {playlist.title}
+      </strong>
       {playlist.description && (
         <p className="truncate text-sm text-slate-400">{playlist.description}</p>
       )}

@@ -5,10 +5,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"Cryon2/internal/store/sqlite"
@@ -17,7 +19,13 @@ import (
 type Client struct {
 	BaseURL, AccessToken string
 	HTTP                 *http.Client
+	Extended, History    bool
 }
+
+var productionClientOnce sync.Once
+var sharedProductionClient *http.Client
+var sharedProductionError error
+
 type pushRequest struct {
 	Events []sqlite.CloudEvent `json:"events"`
 }
@@ -53,11 +61,15 @@ func (c Client) request(ctx context.Context, method, path string, body any, out 
 	if h == nil {
 		h = &http.Client{Timeout: 20 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 		if IsProductionEndpoint(strings.TrimRight(c.BaseURL, "/")) {
-			transport, err := productionTransport()
-			if err != nil {
-				return err
+			productionClientOnce.Do(func() {
+				var transport *http.Transport
+				transport, sharedProductionError = productionTransport()
+				sharedProductionClient = &http.Client{Transport: transport, Timeout: 20 * time.Second, CheckRedirect: h.CheckRedirect}
+			})
+			if sharedProductionError != nil {
+				return sharedProductionError
 			}
-			h.Transport = transport
+			h = sharedProductionClient
 		}
 	}
 	resp, err := h.Do(req)
@@ -69,7 +81,7 @@ func (c Client) request(ctx context.Context, method, path string, body any, out 
 		return HTTPError(resp.StatusCode)
 	}
 	if out != nil {
-		return json.NewDecoder(resp.Body).Decode(out)
+		return json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(out)
 	}
 	return nil
 }
@@ -80,16 +92,32 @@ func (c Client) Push(ctx context.Context, events []sqlite.CloudEvent) ([]string,
 }
 func (c Client) Pull(ctx context.Context, cursor int64) (pullResponse, error) {
 	var out pullResponse
-	err := c.request(ctx, http.MethodGet, "/api/v1/sync/pull?cursor="+strconv.FormatInt(cursor, 10), nil, &out)
+	err := c.request(ctx, http.MethodGet, "/api/v1/sync/pull?cursor="+strconv.FormatInt(cursor, 10)+c.syncOptions(), nil, &out)
 	return out, err
 }
 
+func (c Client) Wait(ctx context.Context, cursor int64) (int64, error) {
+	var out struct {
+		Cursor int64 `json:"cursor"`
+	}
+	err := c.request(ctx, http.MethodGet, "/api/v1/sync/wait?cursor="+strconv.FormatInt(cursor, 10)+c.syncOptions(), nil, &out)
+	return out.Cursor, err
+}
+func (c Client) syncOptions() string {
+	if !c.Extended {
+		return ""
+	}
+	return "&protocol=2&history=" + strconv.FormatBool(c.History)
+}
+
 type Credentials struct {
-	Login    string `json:"login"`
-	Email    string `json:"email"`
-	Password string `json:"password"`
-	Device   string `json:"deviceName"`
-	Platform string `json:"platform"`
+	InstallationID string `json:"installationId,omitempty"`
+	AppVersion     string `json:"appVersion"`
+	Login          string `json:"login"`
+	Email          string `json:"email"`
+	Password       string `json:"password"`
+	Device         string `json:"deviceName"`
+	Platform       string `json:"platform"`
 }
 type Session struct {
 	UserID       string `json:"userId"`

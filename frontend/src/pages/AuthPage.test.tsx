@@ -9,6 +9,10 @@ const api = vi.hoisted(() => ({
 }));
 
 vi.mock("../shared/api/client", () => api);
+vi.mock("../shared/ui/AccountAccess", () => ({
+  SavedProfiles: () => null,
+  AccountRecovery: () => null,
+}));
 
 describe("AuthPage", () => {
   const onAuthenticated = vi.fn();
@@ -51,7 +55,9 @@ describe("AuthPage", () => {
     fireEvent.change(screen.getByLabelText("Пароль"), { target: { value: "password1" } });
     fireEvent.click(screen.getByRole("button", { name: "Создать аккаунт" }));
 
-    await waitFor(() => expect(api.registerAccount).toHaveBeenCalledWith("alex", "alex@example.com", "password1"));
+    await waitFor(() =>
+      expect(api.registerAccount).toHaveBeenCalledWith("alex", "alex@example.com", "password1"),
+    );
     expect(onAuthenticated).toHaveBeenCalledTimes(1);
   });
 

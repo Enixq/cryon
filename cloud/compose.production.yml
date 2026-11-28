@@ -19,6 +19,12 @@ services:
     environment:
       DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL with URL-encoded password}
       LISTEN_ADDR: :8080
+      CRYON_MAIL_ENABLED: ${CRYON_MAIL_ENABLED:-false}
+      CRYON_SMTP_HOST: ${CRYON_SMTP_HOST:-}
+      CRYON_SMTP_PORT: ${CRYON_SMTP_PORT:-587}
+      CRYON_SMTP_USER: ${CRYON_SMTP_USER:-}
+      CRYON_SMTP_PASSWORD: ${CRYON_SMTP_PASSWORD:-}
+      CRYON_MAIL_FROM: ${CRYON_MAIL_FROM:-}
     depends_on:
       postgres:
         condition: service_healthy

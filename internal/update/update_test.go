@@ -18,6 +18,9 @@ type transportFunc func(*http.Request) (*http.Response, error)
 func (fn transportFunc) RoundTrip(request *http.Request) (*http.Response, error) { return fn(request) }
 
 func TestSelectReleaseRequiresNewerVersionAndValidAsset(t *testing.T) {
+	previousVersion := Version
+	Version = "v0.2.15"
+	t.Cleanup(func() { Version = previousVersion })
 	var source githubRelease
 	source.TagName = "v0.2.16"
 	source.Assets = append(source.Assets, struct {
@@ -47,6 +50,9 @@ func TestSelectReleaseRequiresNewerVersionAndValidAsset(t *testing.T) {
 }
 
 func TestDownloadVerifiesChecksumAndRemovesInvalidFiles(t *testing.T) {
+	previousVersion := Version
+	Version = "v0.2.15"
+	t.Cleanup(func() { Version = previousVersion })
 	if runtime.GOOS != "windows" || runtime.GOARCH != "amd64" {
 		t.Skip("test uses the Windows release asset")
 	}

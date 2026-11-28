@@ -3,6 +3,8 @@ import { describe, it, expect, vi } from "vitest";
 import { CloudProfiles } from "./CloudProfiles";
 vi.mock("../../../wailsjs/go/main/App", () => ({
   CloudActiveProfile: vi.fn(async () => ({ id: "guest", name: "Гость", guest: true })),
+  CloudSavedProfiles: vi.fn(async () => []),
+  CloudHistorySharing: vi.fn(async () => false),
 }));
 vi.mock("../api/client", () => ({
   currentAccount: vi.fn(async () => ({ isGuest: true })),

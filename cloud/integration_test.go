@@ -38,7 +38,7 @@ func TestAccountsSyncTombstonesAndReplay(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	if _, err = db.Exec(ctx, initialSchema); err != nil {
+	if _, err = db.Exec(ctx, initialSchema+connectSchema+accountSchema+extendedSchema); err != nil {
 		t.Fatal(err)
 	}
 	s := &server{db: db}

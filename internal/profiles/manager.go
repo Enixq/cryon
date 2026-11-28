@@ -28,9 +28,10 @@ type Profile struct {
 }
 
 type registry struct {
-	Version       int       `json:"version"`
-	ActiveProfile string    `json:"activeProfile"`
-	Profiles      []Profile `json:"profiles"`
+	InstallationID string    `json:"installationId"`
+	Version        int       `json:"version"`
+	ActiveProfile  string    `json:"activeProfile"`
+	Profiles       []Profile `json:"profiles"`
 }
 
 // Manager owns only the small device registry. Each profile's SQLite database
@@ -54,6 +55,12 @@ func Open(path string) (*Manager, error) {
 	if m.r.Version == 0 {
 		m.r.Version = 1
 	}
+	if m.r.InstallationID == "" {
+		m.r.InstallationID = uuid.NewString()
+		if err := m.persistLocked(); err != nil {
+			return nil, err
+		}
+	}
 	if len(m.r.Profiles) == 0 {
 		now := time.Now().UTC()
 		guest := Profile{ID: uuid.NewString(), Name: "Гость", Guest: true, CreatedAt: now, LastUsedAt: now}
@@ -73,6 +80,12 @@ func (m *Manager) Profiles() []Profile {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return append([]Profile(nil), m.r.Profiles...)
+}
+
+func (m *Manager) InstallationID() string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.r.InstallationID
 }
 func (m *Manager) Active() (Profile, error) {
 	m.mu.Lock()
@@ -141,6 +154,27 @@ func (m *Manager) findLocked(id string) *Profile {
 		if m.r.Profiles[i].ID == id {
 			return &m.r.Profiles[i]
 		}
+	}
+	return nil
+}
+
+func (m *Manager) Remove(id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	p := m.findLocked(id)
+	if p == nil || p.Guest || m.r.ActiveProfile == id {
+		return errors.New("cannot remove active or guest profile")
+	}
+	old := append([]Profile(nil), m.r.Profiles...)
+	for i, p := range m.r.Profiles {
+		if p.ID == id {
+			m.r.Profiles = append(m.r.Profiles[:i], m.r.Profiles[i+1:]...)
+			break
+		}
+	}
+	if err := m.persistLocked(); err != nil {
+		m.r.Profiles = old
+		return err
 	}
 	return nil
 }

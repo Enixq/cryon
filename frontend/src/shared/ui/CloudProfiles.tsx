@@ -3,8 +3,19 @@ import { Cloud, RefreshCw, Smartphone, Download, LogIn } from "lucide-react";
 import { currentAccount, logoutAccount } from "../api/client";
 import { requestAccountLogin } from "../lib/profileSession";
 import * as App from "../../../wailsjs/go/main/App";
+import { AccountSecurity, SavedProfiles } from "./AccountAccess";
 type Profile = { id: string; name: string; guest: boolean };
-type Device = { id: string; name: string; status: string };
+type Device = {
+  id: string;
+  name: string;
+  status: string;
+  platform?: string;
+  appVersion?: string;
+  createdAt?: string;
+  lastSeenAt?: string;
+  current?: boolean;
+};
+type SyncStatus = { state: string; pending: number; lastSuccess: string; message: string };
 
 export function CloudProfiles() {
   const [profile, setProfile] = useState<Profile>();
@@ -13,6 +24,29 @@ export function CloudProfiles() {
   const [message, setMessage] = useState("");
   const [devices, setDevices] = useState<Device[]>([]);
   const [showDevices, setShowDevices] = useState(false);
+  const [sync, setSync] = useState<SyncStatus>();
+  const [historySharing, setHistorySharing] = useState(false);
+  useEffect(() => {
+    void App.CloudHistorySharing()
+      .then(setHistorySharing)
+      .catch(() => {});
+  }, []);
+  useEffect(() => {
+    if (!profile || profile.guest) return;
+    let active = true;
+    const update = () =>
+      void App.CloudStatus()
+        .then((value) => {
+          if (active) setSync(value);
+        })
+        .catch(() => {});
+    update();
+    const timer = setInterval(update, 2000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [profile]);
   useEffect(() => {
     let active = true;
     void App.CloudActiveProfile()
@@ -128,6 +162,26 @@ export function CloudProfiles() {
           Гостевая библиотека остаётся отдельно. Вы можете импортировать её по своему желанию.
         </p>
       )}
+      {!profile.guest && sync && (
+        <div className="mt-4 space-y-1 text-sm text-slate-400" aria-live="polite">
+          <p>
+            {sync.state === "syncing"
+              ? "Синхронизируется…"
+              : sync.state === "synced"
+                ? "Синхронизация завершена"
+                : sync.state === "offline"
+                  ? "Нет соединения"
+                  : sync.state === "auth_required"
+                    ? "Требуется повторный вход"
+                    : "Ожидание синхронизации"}
+          </p>
+          <p>Ожидают отправки: {sync.pending}</p>
+          {sync.lastSuccess && (
+            <p>Последняя синхронизация: {new Date(sync.lastSuccess).toLocaleString()}</p>
+          )}
+          {sync.message && <p>{sync.message}</p>}
+        </div>
+      )}
       {showDevices && (
         <div className="mt-4 space-y-2">
           {devices.length === 0 && (
@@ -140,6 +194,12 @@ export function CloudProfiles() {
             >
               <span>
                 {d.name || "Устройство"}
+                {d.current ? " · это устройство" : ""}
+                <small className="block text-slate-500">
+                  {d.platform} {d.appVersion}
+                  {d.createdAt ? " · подключено " + new Date(d.createdAt).toLocaleDateString() : ""}
+                  {d.lastSeenAt ? " · активность " + new Date(d.lastSeenAt).toLocaleString() : ""}
+                </small>
                 <span className="ml-2 text-slate-500">
                   {d.status === "active" ? "Подключено" : "Доступ отозван"}
                 </span>
@@ -156,10 +216,54 @@ export function CloudProfiles() {
               >
                 Отключить
               </button>
+              <button
+                className="text-fuchsia-300"
+                disabled={busy}
+                onClick={() => {
+                  const name = window.prompt("Имя устройства", d.name);
+                  if (name?.trim())
+                    void run(async () => {
+                      await App.CloudRenameDevice(d.id, name.trim());
+                      setDevices((await App.CloudDevices()) as Device[]);
+                    }, "Имя сохранено");
+                }}
+              >
+                Переименовать
+              </button>
             </div>
           ))}
         </div>
       )}
+      <SavedProfiles />
+      {!profile.guest && (
+        <label className="mt-5 flex items-start gap-3 text-sm text-slate-300">
+          <input
+            type="checkbox"
+            checked={historySharing}
+            disabled={busy}
+            onChange={(e) => {
+              const enabled = e.target.checked;
+              void run(
+                async () => {
+                  await App.CloudSetHistorySharing(enabled);
+                  setHistorySharing(enabled);
+                },
+                enabled
+                  ? "История новых прослушиваний синхронизируется"
+                  : "История остаётся на устройстве",
+              );
+            }}
+          />
+          <span>
+            Синхронизировать историю прослушиваний с этого устройства
+            <small className="block text-slate-500">
+              По умолчанию выключено. Прежняя локальная история не отправляется. Выключение не
+              удаляет ранее отправленные события из Cloud.
+            </small>
+          </span>
+        </label>
+      )}
+      {!profile.guest && <AccountSecurity />}
       <p role="status" aria-live="polite" className="mt-3 text-sm text-slate-400">
         {busy ? "Подождите…" : message}
       </p>

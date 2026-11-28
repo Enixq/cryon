@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -26,6 +27,9 @@ func TestCloudAccountRoundTripIsolation(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(map[string]string{"userId": in.Login, "accessToken": "access-" + in.Login, "refreshToken": "refresh-" + in.Login})
 		case "/api/v1/auth/logout":
 			w.WriteHeader(204)
+		case "/api/v1/account":
+			user := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer access-")
+			_ = json.NewEncoder(w).Encode(map[string]string{"userId": user, "email": user + "@example.com"})
 		default:
 			t.Errorf("unexpected request %s", r.URL.Path)
 			w.WriteHeader(500)
@@ -129,6 +133,24 @@ func TestCloudAccountRoundTripIsolation(t *testing.T) {
 	}
 	if len(a.CloudProfiles()) != 3 {
 		t.Fatal("duplicate profiles")
+	}
+	// Switching keeps the saved session, unlike explicit logout.
+	check(a.CloudLogin(srv.URL, "B", "", "password", false))
+	check(a.CloudSwitchProfile(pa.ID))
+	token, _, _ = a.store.SettingGet(ctx, cloudTokenSetting)
+	if token != "access-A" {
+		t.Fatal("switch lost saved session")
+	}
+	saved, err := a.CloudSavedProfiles()
+	check(err)
+	sessions := 0
+	for _, p := range saved {
+		if !p.Guest && p.HasSession {
+			sessions++
+		}
+	}
+	if sessions != 2 {
+		t.Fatal("saved profiles missing sessions")
 	}
 	_, err = a.ContinueAsGuest()
 	check(err)
