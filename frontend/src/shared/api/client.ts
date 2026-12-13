@@ -860,14 +860,26 @@ export async function youtubeConnected(): Promise<boolean> {
   }
 }
 
-/** Подписка на успешный вход в Yandex. Возвращает функцию отписки. */
-export function onYandexConnected(handler: () => void): () => void {
+function onWailsEvent(eventName: string, handler: () => void): () => void {
   if (!isWailsRuntime()) return () => {};
+  let active = true;
   let off = () => {};
   void import("../../../wailsjs/runtime/runtime").then(({ EventsOn }) => {
-    off = EventsOn("yandex:connected", handler);
+    if (!active) return;
+    off = EventsOn(eventName, () => {
+      if (active) handler();
+    });
+    if (!active) off();
   });
-  return () => off();
+  return () => {
+    active = false;
+    off();
+  };
+}
+
+/** Подписка на успешный вход в Yandex. Возвращает функцию отписки. */
+export function onYandexConnected(handler: () => void): () => void {
+  return onWailsEvent("yandex:connected", handler);
 }
 
 /**
@@ -876,42 +888,22 @@ export function onYandexConnected(handler: () => void): () => void {
  * а не после перезапуска. Возвращает функцию отписки.
  */
 export function onLastFMChanged(handler: () => void): () => void {
-  if (!isWailsRuntime()) return () => {};
-  let off = () => {};
-  void import("../../../wailsjs/runtime/runtime").then(({ EventsOn }) => {
-    off = EventsOn("lastfm:changed", handler);
-  });
-  return () => off();
+  return onWailsEvent("lastfm:changed", handler);
 }
 
 /** Подписка на изменение реального статуса источников. */
 export function onSourceStatusChanged(handler: () => void): () => void {
-  if (!isWailsRuntime()) return () => {};
-  let off = () => {};
-  void import("../../../wailsjs/runtime/runtime").then(({ EventsOn }) => {
-    off = EventsOn("source:status-changed", handler);
-  });
-  return () => off();
+  return onWailsEvent("source:status-changed", handler);
 }
 
 /** Подписка на изменение списка избранного. */
 export function onFavoritesChanged(handler: () => void): () => void {
-  if (!isWailsRuntime()) return () => {};
-  let off = () => {};
-  void import("../../../wailsjs/runtime/runtime").then(({ EventsOn }) => {
-    off = EventsOn("favorites:changed", handler);
-  });
-  return () => off();
+  return onWailsEvent("favorites:changed", handler);
 }
 
 /** Подписка на изменение списка оповещений (backend пишет в SQLite и эмитит). */
 export function onNotificationsChanged(handler: () => void): () => void {
-  if (!isWailsRuntime()) return () => {};
-  let off = () => {};
-  void import("../../../wailsjs/runtime/runtime").then(({ EventsOn }) => {
-    off = EventsOn("notifications:changed", handler);
-  });
-  return () => off();
+  return onWailsEvent("notifications:changed", handler);
 }
 
 /**
@@ -920,12 +912,7 @@ export function onNotificationsChanged(handler: () => void): () => void {
  * после истечения TTL готовой подборки на backend.
  */
 export function onRecoChanged(handler: () => void): () => void {
-  if (!isWailsRuntime()) return () => {};
-  let off = () => {};
-  void import("../../../wailsjs/runtime/runtime").then(({ EventsOn }) => {
-    off = EventsOn("reco:changed", handler);
-  });
-  return () => off();
+  return onWailsEvent("reco:changed", handler);
 }
 
 /** Реальный статус подключения источников для боковой панели. */
