@@ -59,6 +59,15 @@ declare global {
 const eventName = "cryon:native-playback";
 let lastCommandId = 0;
 function nextCommandId(): number {
+  // A new WebView loses its JS counter while the service keeps the previous
+  // one. Seed from native state so clock correction cannot disable controls.
+  try {
+    const saved = bridge()?.nativeGetState?.();
+    const nativeId: unknown = saved ? (JSON.parse(saved) as NativePlaybackState).commandId : undefined;
+    if (typeof nativeId === "number" && Number.isSafeInteger(nativeId) && nativeId > lastCommandId) {
+      lastCommandId = nativeId;
+    }
+  } catch { /* Older bridges may not have a usable saved snapshot. */ }
   return (lastCommandId = Math.max(Date.now() * 1000, lastCommandId + 1));
 }
 
@@ -124,8 +133,8 @@ export function stopNativeAndroidPlayer(): number {
 export async function stopNativeAndroidPlayerAndWait(): Promise<void> {
   stopNativeAndroidPlayer();
   if (!bridge()?.nativeGetState) return;
-  const deadline = Date.now() + 3000;
-  while (Date.now() < deadline) {
+  const deadline = performance.now() + 3000;
+  while (performance.now() < deadline) {
     const saved = bridge()?.nativeGetState?.();
     if (!saved) return;
     const state = JSON.parse(saved) as NativePlaybackState;
