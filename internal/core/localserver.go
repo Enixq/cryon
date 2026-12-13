@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -474,6 +475,7 @@ func (h *localAssetHandler) ensureStreamFile(ctx context.Context, service, track
 	if call.err == nil {
 		streamFileCache.m[key] = cachedStreamFile{path: call.path, size: call.size, at: time.Now()}
 		h.pruneStreamFileCacheLocked()
+		pruneStreamDiskCacheLocked(filepath.Dir(call.path))
 	}
 	streamFileCache.Unlock()
 	close(call.done)
@@ -698,6 +700,7 @@ func (h *localAssetHandler) pruneStreamFileCacheLocked() {
 	for k, v := range streamFileCache.m {
 		if v.at.Before(stale) {
 			_ = os.Remove(v.path)
+			_ = os.Remove(contentTypeSidecar(v.path))
 			delete(streamFileCache.m, k)
 		}
 	}
@@ -714,7 +717,92 @@ func (h *localAssetHandler) pruneStreamFileCacheLocked() {
 			break
 		}
 		_ = os.Remove(streamFileCache.m[oldestKey].path)
+		_ = os.Remove(contentTypeSidecar(streamFileCache.m[oldestKey].path))
 		delete(streamFileCache.m, oldestKey)
+	}
+}
+
+// Previous processes leave files without an in-memory cache entry. Bound those
+// too; only our exact hashed filenames are eligible, never arbitrary user files.
+// Caller holds streamFileCache.Lock so active downloads cannot be mistaken for
+// abandoned partial files or metadata.
+func pruneStreamDiskCacheLocked(dir string) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	protected := map[string]bool{}
+	for _, cached := range streamFileCache.m {
+		if filepath.Dir(cached.path) == dir {
+			protected[filepath.Base(cached.path)] = true
+		}
+	}
+	for key := range streamFileCache.infl {
+		sum := sha256.Sum256([]byte(key))
+		protected[hex.EncodeToString(sum[:])[:24]] = true
+	}
+	validBase := func(name string) bool {
+		if len(name) != 24 {
+			return false
+		}
+		for _, c := range name {
+			if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
+				return false
+			}
+		}
+		return true
+	}
+	remove := func(name string) {
+		path := filepath.Join(dir, name)
+		if err := os.Remove(path); err == nil || os.IsNotExist(err) {
+			_ = os.Remove(contentTypeSidecar(path))
+		}
+	}
+	type diskFile struct {
+		name     string
+		modified time.Time
+	}
+	var complete []diskFile
+	stale := time.Now().Add(-streamFileTTL)
+	for _, entry := range entries {
+		info, err := entry.Info()
+		if err != nil || !info.Mode().IsRegular() {
+			continue
+		}
+		name := entry.Name()
+		base := strings.TrimSuffix(strings.TrimSuffix(name, ".part"), ".type")
+		if !validBase(base) || (name != base && name != base+".part" && name != base+".type") {
+			continue
+		}
+		if name != base {
+			if protected[base] {
+				continue
+			}
+			if strings.HasSuffix(name, ".part") {
+				if info.ModTime().Before(stale) {
+					_ = os.Remove(filepath.Join(dir, name))
+				}
+			} else if _, err := os.Stat(filepath.Join(dir, base)); os.IsNotExist(err) {
+				_ = os.Remove(filepath.Join(dir, name))
+			}
+			continue
+		}
+		if !protected[name] && info.ModTime().Before(stale) {
+			remove(name)
+			continue
+		}
+		complete = append(complete, diskFile{name, info.ModTime()})
+	}
+	sort.Slice(complete, func(i, j int) bool { return complete[i].modified.Before(complete[j].modified) })
+	remaining := len(complete)
+	for _, file := range complete {
+		if remaining <= 64 {
+			break
+		}
+		if !protected[file.name] {
+			remove(file.name)
+			remaining--
+		}
 	}
 }
 
