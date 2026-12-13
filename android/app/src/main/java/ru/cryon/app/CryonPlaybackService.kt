@@ -56,6 +56,7 @@ class CryonPlaybackService : MediaSessionService() {
     // Queue edits cancel prefetches, but only a new transport intent cancels an
     // in-flight recovery/track load. Radio may append while either is pending.
     private var transportGeneration = 0L
+    private var pendingTrackId = ""
     private var repeat = "off"
     private var shuffle = false
     private var radioEpoch = 0L
@@ -207,7 +208,11 @@ class CryonPlaybackService : MediaSessionService() {
                         }
                         waitingAfterError = false
                         mediaItem?.mediaId?.takeIf { it.isNotEmpty() }?.let { trackId ->
-                            if (trackId != currentTrackId) { transportGeneration++; recovering = false }
+                            val completingSelection = trackId == pendingTrackId
+                            if (completingSelection) pendingTrackId = ""
+                            if (trackId != currentTrackId && !completingSelection && pendingTrackId.isBlank()) {
+                                transportGeneration++; recovering = false
+                            }
                             currentTrackId = trackId
                             queue.indexOfFirst { it.optString("id") == trackId }.takeIf { it >= 0 }?.let { queueIndex = it }
                             recentIds.add(trackId)
@@ -295,6 +300,7 @@ class CryonPlaybackService : MediaSessionService() {
             ACTION_PLAY -> {
                 generation++
                 transportGeneration++
+                pendingTrackId = ""
                 preloadingNext = false
                 recovering = false
                 recoveryAttempts = 0
@@ -359,6 +365,7 @@ class CryonPlaybackService : MediaSessionService() {
                 radioEpoch++
                 generation++
                 transportGeneration++
+                pendingTrackId = ""
                 preloadingNext = false
                 radioLoading = false
                 recovering = false
@@ -402,6 +409,7 @@ class CryonPlaybackService : MediaSessionService() {
         progressHandler.removeCallbacksAndMessages(null)
         generation++
         transportGeneration++
+        pendingTrackId = ""
         worker.shutdownNow()
         radioWorker.shutdownNow()
         syncWorker.shutdownNow()
@@ -458,8 +466,10 @@ class CryonPlaybackService : MediaSessionService() {
             radioEpoch++
             generation++
             preloadingNext = false
-            if (currentTrackId.isNotBlank() && nextQueue.none { it.optString("id") == currentTrackId }) {
+            val transportTrack = pendingTrackId.ifBlank { currentTrackId }
+            if (transportTrack.isNotBlank() && nextQueue.none { it.optString("id") == transportTrack }) {
                 transportGeneration++
+                pendingTrackId = ""
                 recovering = false
             }
             radioLoading = false
@@ -512,7 +522,7 @@ class CryonPlaybackService : MediaSessionService() {
         val previous = currentTrackId
         var expected = currentTrackId
         var shouldPlay = p.isPlaying
-        val oldGeneration = generation
+        val oldTransportGeneration = transportGeneration
         when (kind) {
             "pause" -> { keepPlaying = false; p.pause(); done(!p.isPlaying); return }
             "state" -> { done(true); return }
@@ -523,7 +533,15 @@ class CryonPlaybackService : MediaSessionService() {
             "play" -> { keepPlaying = true; shouldPlay = true; p.play() }
             "toggle" -> { keepPlaying = !p.isPlaying; shouldPlay = keepPlaying; if (keepPlaying) p.play() else p.pause() }
             "next" -> { shouldPlay = true; skipNext() }
-            "previous" -> { shouldPlay = true; if (p.currentPosition > 3000) p.seekTo(0) else playQueueIndex((queueIndex - 1).coerceAtLeast(0)) }
+            "previous" -> {
+                if (p.currentPosition > 3000) p.seekTo(0)
+                else {
+                    shouldPlay = true
+                    val index = (queueIndex - 1).coerceAtLeast(0)
+                    expected = queue.getOrNull(index)?.optString("id") ?: currentTrackId
+                    playQueueIndex(index)
+                }
+            }
             "handoff" -> {
                 val state = arguments.optJSONObject("snapshot") ?: run { done(false); return }
                 val input = state.optJSONArray("queue") ?: run { done(false); return }
@@ -543,12 +561,16 @@ class CryonPlaybackService : MediaSessionService() {
             }
             else -> { done(false); return }
         }
-        val acceptedGeneration = generation
+        val acceptedGeneration = transportGeneration
         val deadline = android.os.SystemClock.elapsedRealtime() + 12000
         fun observe() {
             val currentPlayer = player
-            if (currentPlayer == null || generation != acceptedGeneration || android.os.SystemClock.elapsedRealtime() > deadline) { if (kind == "handoff") { keepPlaying = false; currentPlayer?.pause() }; done(false); return }
-            val identityMatches = if (kind == "next") currentTrackId != previous || generation > oldGeneration else currentTrackId == expected
+            // A newer selection owns the player now. A cancelled handoff must
+            // not pause that newer selection while reporting its own failure.
+            if (currentPlayer == null || transportGeneration != acceptedGeneration) { done(false); return }
+            if (android.os.SystemClock.elapsedRealtime() > deadline) { if (kind == "handoff") { keepPlaying = false; currentPlayer.pause() }; done(false); return }
+            val identityMatches = pendingTrackId.isBlank() && if (kind == "next")
+                currentTrackId != previous || transportGeneration > oldTransportGeneration else currentTrackId == expected
             if (identityMatches && currentPlayer.playbackState == Player.STATE_READY && currentPlayer.isPlaying == shouldPlay) { publishState(stateFor(currentPlayer)); done(true); return }
             progressHandler.postDelayed({ observe() }, 100)
         }
@@ -745,7 +767,7 @@ class CryonPlaybackService : MediaSessionService() {
     }
 
     private fun recoverCurrent(error: PlaybackException) {
-        if (recovering) return
+        if (recovering || pendingTrackId.isNotBlank()) return
         val spec = queue.getOrNull(queueIndex) ?: run { publishState(STATE_ERROR, error.message); return }
         if (recoveryTrackId != currentTrackId) { recoveryTrackId = currentTrackId; recoveryAttempts = 0 }
         if (recoveryAttempts >= 2) {
@@ -846,6 +868,7 @@ class CryonPlaybackService : MediaSessionService() {
         val spec = queue.getOrNull(index) ?: return
         generation++
         transportGeneration++
+        pendingTrackId = spec.optString("id")
         preloadingNext = false
         recovering = false
         recoveryTrackId = spec.optString("id")
@@ -859,10 +882,10 @@ class CryonPlaybackService : MediaSessionService() {
                 val p = player ?: return@post
                 result.onSuccess { item ->
                     val resolvedIndex = queue.indexOfFirst { it.optString("id") == spec.optString("id") }
-                    if (resolvedIndex < 0) return@onSuccess
+                    if (resolvedIndex < 0) { pendingTrackId = ""; return@onSuccess }
                     val shouldPlay = keepPlaying; queueIndex = resolvedIndex; p.setMediaItem(item, positionMs); p.prepare(); if (shouldPlay) p.play() else p.pause()
                 }
-                    .onFailure { publishState(STATE_ERROR, it.message) }
+                    .onFailure { pendingTrackId = ""; publishState(STATE_ERROR, it.message) }
             }
         }
     }

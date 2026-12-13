@@ -343,6 +343,141 @@ class BackgroundPlaybackTest {
         }
     }
 
+    @Test fun cloudPreviousAcknowledgesTheTrackItActuallySelected() {
+        Fixture(60).use { fixture ->
+            fixture.cloudEnabled = true
+            start(fixture, JSONArray().put(fixture.track(0)).put(fixture.track(1)), false)
+            command(CryonPlaybackService.ACTION_NEXT)
+            waitFor { state().optString("trackId") == fixture.id(1) && state().optBoolean("playing") }
+            command(CryonPlaybackService.ACTION_PAUSE)
+            command(CryonPlaybackService.ACTION_SEEK) { putExtra(CryonPlaybackService.EXTRA_POSITION_MS, 0L) }
+            waitFor { !state().optBoolean("playing") && state().optLong("positionMs") < 500 }
+            command(CryonPlaybackService.ACTION_CLOUD_CONNECT) {
+                putExtra(CryonPlaybackService.EXTRA_QUEUE, JSONObject().put("enabled", true)
+                    .put("baseUrl", fixture.base).put("profileId", "test-profile").toString())
+            }
+            fixture.cloudCommands.add(fixture.cloudCommand("previous-case", "previous"))
+            waitFor(20_000) { fixture.cloudAcks.containsKey("previous-case") }
+            check(fixture.cloudAcks["previous-case"] == "completed" && state().optString("trackId") == fixture.id(0)) {
+                "Previous changed the track but failed its acknowledgement: ${fixture.cloudAcks} ${state()}"
+            }
+        }
+    }
+
+    @Test fun cancelledCloudHandoffDoesNotPauseANewerLocalPlay() {
+        Fixture(60).use { fixture ->
+            fixture.cloudEnabled = true
+            start(fixture, JSONArray().put(fixture.track(0)).put(fixture.track(1)), false)
+            fixture.resolveDelayMs = 4000
+            val beforeResolve = fixture.resolveRequests.get()
+            command(CryonPlaybackService.ACTION_CLOUD_CONNECT) {
+                putExtra(CryonPlaybackService.EXTRA_QUEUE, JSONObject().put("enabled", true)
+                    .put("baseUrl", fixture.base).put("profileId", "test-profile").toString())
+            }
+            val tracks = JSONArray().apply {
+                for (i in 1..2) put(JSONObject().put("service", "youtube").put("trackId", fixture.id(i).substringAfter(':'))
+                    .put("title", "Track $i").put("artists", JSONArray().put("Artist")).put("duration", 60))
+            }
+            fixture.cloudCommands.add(fixture.cloudCommand("cancelled-handoff", "handoff", JSONObject().put("snapshot",
+                JSONObject().put("queue", tracks).put("index", 0).put("playing", true).put("position", 0))))
+            waitFor { fixture.resolveRequests.get() > beforeResolve }
+            command(CryonPlaybackService.ACTION_PLAY) {
+                putExtra(CryonPlaybackService.EXTRA_TRACK_ID, fixture.id(2))
+                putExtra(CryonPlaybackService.EXTRA_STREAM_URL, fixture.base + "/stream/user-selected")
+                putExtra(CryonPlaybackService.EXTRA_AUTO_PLAY, true)
+            }
+            waitFor { fixture.cloudAcks.containsKey("cancelled-handoff") }
+            check(fixture.cloudAcks["cancelled-handoff"] == "failed") { "Handoff completed before the cancellation was exercised" }
+            Thread.sleep(1000)
+            check(state().optString("trackId") == fixture.id(2) && state().optBoolean("playing") && state().optBoolean("autoPlay")) {
+                "Cancelled handoff paused the newer user selection: ${state()}"
+            }
+        }
+    }
+
+    @Test fun cloudNextWaitsForTheRequestedStreamBeforeAcknowledging() {
+        Fixture(60).use { fixture ->
+            fixture.cloudEnabled = true
+            fixture.resolveDelayMs = 1800
+            start(fixture, JSONArray().put(fixture.track(0)).put(fixture.track(1)), false)
+            command(CryonPlaybackService.ACTION_CLOUD_CONNECT) {
+                putExtra(CryonPlaybackService.EXTRA_QUEUE, JSONObject().put("enabled", true)
+                    .put("baseUrl", fixture.base).put("profileId", "test-profile").toString())
+            }
+            fixture.cloudCommands.add(fixture.cloudCommand("next-case", "next"))
+            waitFor { fixture.cloudAcks.containsKey("next-case") }
+            check(fixture.cloudAcks["next-case"] == "completed" && state().optString("trackId") == fixture.id(1)
+                && state().optBoolean("playing")) { "Next acknowledged before the requested stream started: ${state()}" }
+        }
+    }
+
+    @Test fun cloudHandoffSurvivesATailEditWhileTargetStreamResolves() {
+        Fixture(60).use { fixture ->
+            fixture.cloudEnabled = true
+            start(fixture, JSONArray().put(fixture.track(0)).put(fixture.track(1)), false)
+            fixture.resolveDelayMs = 1800
+            val beforeResolve = fixture.resolveRequests.get()
+            command(CryonPlaybackService.ACTION_CLOUD_CONNECT) {
+                putExtra(CryonPlaybackService.EXTRA_QUEUE, JSONObject().put("enabled", true)
+                    .put("baseUrl", fixture.base).put("profileId", "test-profile").toString())
+            }
+            val tracks = JSONArray().apply {
+                for (i in 1..2) put(JSONObject().put("service", "youtube").put("trackId", fixture.id(i).substringAfter(':'))
+                    .put("title", "Track $i").put("artists", JSONArray().put("Artist")).put("duration", 60))
+            }
+            fixture.cloudCommands.add(fixture.cloudCommand("tail-handoff", "handoff", JSONObject().put("snapshot",
+                JSONObject().put("queue", tracks).put("index", 0).put("playing", true).put("position", 0))))
+            waitFor { fixture.resolveRequests.get() > beforeResolve }
+            command(CryonPlaybackService.ACTION_QUEUE) {
+                putExtra(CryonPlaybackService.EXTRA_QUEUE, JSONObject()
+                    .put("queue", JSONArray().put(fixture.track(1)).put(fixture.track(2)).put(fixture.track(3)))
+                    .put("currentIndex", 0).put("radio", false).put("serverBaseUrl", fixture.base).toString())
+            }
+            waitFor { fixture.cloudAcks.containsKey("tail-handoff") }
+            check(fixture.cloudAcks["tail-handoff"] == "completed" && state().optString("trackId") == fixture.id(1)
+                && state().optBoolean("playing")) { "Tail edit cancelled the pending handoff: ${state()}" }
+        }
+    }
+
+    @Test fun cloudNextCanRepeatTheOnlyQueuedTrack() {
+        Fixture(30).use { fixture ->
+            fixture.cloudEnabled = true
+            start(fixture, JSONArray().put(fixture.track(0)), false)
+            command(CryonPlaybackService.ACTION_QUEUE) {
+                putExtra(CryonPlaybackService.EXTRA_QUEUE, JSONObject().put("queue", JSONArray().put(fixture.track(0)))
+                    .put("currentIndex", 0).put("radio", false).put("repeat", "all").put("serverBaseUrl", fixture.base).toString())
+            }
+            waitFor { state().optLong("positionMs") > 3000 }
+            fixture.resolveDelayMs = 800
+            command(CryonPlaybackService.ACTION_CLOUD_CONNECT) {
+                putExtra(CryonPlaybackService.EXTRA_QUEUE, JSONObject().put("enabled", true)
+                    .put("baseUrl", fixture.base).put("profileId", "test-profile").toString())
+            }
+            fixture.cloudCommands.add(fixture.cloudCommand("repeat-single", "next"))
+            waitFor { fixture.cloudAcks.containsKey("repeat-single") }
+            check(fixture.cloudAcks["repeat-single"] == "completed" && state().optString("trackId") == fixture.id(0)
+                && state().optBoolean("playing") && state().optLong("positionMs") < 2000) { "Single-track repeat was acknowledged incorrectly: ${state()}" }
+        }
+    }
+
+    @Test fun cloudPreviousSeeksAPausedTrackWithoutResumingIt() {
+        Fixture(60).use { fixture ->
+            fixture.cloudEnabled = true
+            start(fixture, JSONArray().put(fixture.track(0)), false)
+            command(CryonPlaybackService.ACTION_PAUSE)
+            command(CryonPlaybackService.ACTION_SEEK) { putExtra(CryonPlaybackService.EXTRA_POSITION_MS, 10000L) }
+            waitFor { !state().optBoolean("playing") && state().optLong("positionMs") >= 10000 }
+            command(CryonPlaybackService.ACTION_CLOUD_CONNECT) {
+                putExtra(CryonPlaybackService.EXTRA_QUEUE, JSONObject().put("enabled", true)
+                    .put("baseUrl", fixture.base).put("profileId", "test-profile").toString())
+            }
+            fixture.cloudCommands.add(fixture.cloudCommand("paused-previous", "previous"))
+            waitFor { fixture.cloudAcks.containsKey("paused-previous") }
+            check(fixture.cloudAcks["paused-previous"] == "completed" && !state().optBoolean("playing")
+                && !state().optBoolean("autoPlay") && state().optLong("positionMs") < 1000) { "Previous did not preserve the paused transport: ${state()}" }
+        }
+    }
+
     @Test fun screenOffRadioSoak() {
         val seconds = InstrumentationRegistry.getArguments().getString("cryonSoakSeconds")?.toIntOrNull() ?: 0
         org.junit.Assume.assumeTrue("Set cryonSoakSeconds=60..3600 for the explicit stability run", seconds in 60..3600)
@@ -527,6 +662,47 @@ class BackgroundPlaybackTest {
                     }
                 }
             } finally { instrumentation.runOnMainSync { activity.finish() } }
+        }
+    }
+
+    @Test fun corruptedMediaCacheDoesNotPoisonTheNextOnlinePlayback() {
+        Fixture(30).use { fixture ->
+            fixture.fallbackResolves = true
+            val activity = start(fixture, JSONArray().put(fixture.track(0)), false)
+            val url = fixture.base + "/stream/" + fixture.id(0)
+            fun playCachedUrl() = command(CryonPlaybackService.ACTION_PLAY) {
+                putExtra(CryonPlaybackService.EXTRA_TRACK_ID, fixture.id(0))
+                putExtra(CryonPlaybackService.EXTRA_STREAM_URL, url)
+                putExtra(CryonPlaybackService.EXTRA_AUTO_PLAY, true)
+            }
+            playCachedUrl()
+            waitFor { state().optBoolean("playing") && state().optLong("positionMs") > 1000 }
+            instrumentation.runOnMainSync { context.stopService(Intent(context, CryonPlaybackService::class.java)) }
+            waitFor { CryonPlaybackService.latestState.isBlank() }
+            val database = androidx.media3.database.StandaloneDatabaseProvider(context)
+            val disk = androidx.media3.datasource.cache.SimpleCache(java.io.File(context.cacheDir, "audio-cache"),
+                androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor(256L * 1024 * 1024), database)
+            try {
+                val spans = disk.getCachedSpans(url)
+                check(spans.isNotEmpty()) { "The real Media3 download did not enter the cache" }
+                for (span in spans) {
+                    val file = checkNotNull(span.file)
+                    check(file.length() < 2_000_000)
+                    file.writeBytes(ByteArray(file.length().toInt()) { 0x42 })
+                }
+            } finally { disk.release(); database.close() }
+            instrumentation.runOnMainSync {
+                context.startActivity(Intent(context, PlaybackTestActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
+            }
+            Thread.sleep(500)
+            command(CryonPlaybackService.ACTION_QUEUE) {
+                putExtra(CryonPlaybackService.EXTRA_QUEUE, JSONObject().put("queue", JSONArray().put(fixture.track(0)))
+                    .put("currentIndex", 0).put("radio", false).put("serverBaseUrl", fixture.base).toString())
+            }
+            playCachedUrl()
+            waitFor(20_000) { state().optBoolean("playing") && state().optLong("positionMs") > 1000 }
+            instrumentation.runOnMainSync { activity.finish() }
         }
     }
 
@@ -723,6 +899,12 @@ class BackgroundPlaybackTest {
         @Volatile var cloudEnabled = false
         @Volatile var cloudOnline = true
         @Volatile var cloudOwner = "phone"
+        val cloudCommands = java.util.concurrent.ConcurrentLinkedQueue<JSONObject>()
+        val cloudAcks = java.util.concurrent.ConcurrentHashMap<String, String>()
+        fun cloudCommand(id: String, kind: String, arguments: JSONObject = JSONObject()): JSONObject =
+            JSONObject().put("id", id).put("kind", kind).put("arguments", arguments).put("profileId", "test-profile")
+                .put("expiresAt", java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.ROOT)
+                    .apply { timeZone = java.util.TimeZone.getTimeZone("UTC") }.format(java.util.Date(System.currentTimeMillis() + 60_000)))
         val feedbackScores = java.util.concurrent.CopyOnWriteArrayList<Int>()
         @Volatile var resolveDelayMs = 0L
         @Volatile var relatedDelayMs = 0L
@@ -758,7 +940,11 @@ class BackgroundPlaybackTest {
                                             if (cloudOnline) cloudHeartbeats.incrementAndGet()
                                             JSONObject().put("deviceId", "phone").put("ownerDeviceId", cloudOwner)
                                         }
-                                        "CloudConnectPollForProfile" -> JSONArray()
+                                        "CloudConnectPollForProfile" -> JSONArray().apply { while (true) put(cloudCommands.poll() ?: break) }
+                                        "CloudConnectAck" -> {
+                                            json.getJSONArray("args").let { cloudAcks[it.getString(0)] = it.getString(1) }
+                                            JSONObject()
+                                        }
                                         else -> JSONObject()
                                     }
                                     JSONObject().put("ok", cloudOnline).put("result", result).toString().toByteArray()
