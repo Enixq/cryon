@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"testing"
 	"time"
 
@@ -40,17 +41,23 @@ func TestLiveSoundCloudDecodedAndSeekedAudio(t *testing.T) {
 	if stream == nil {
 		t.Fatal("none of the first five public search results could resolve audio")
 	}
+	t.Logf("resolved public audio: protocol=%s durationMs=%d", stream.Protocol, stream.DurationMs)
 	mpv := os.Getenv("CRYON_MPV_PATH")
 	if mpv == "" {
 		mpv = findMPV("")
 	}
 	for _, position := range []int{5, 35} {
 		output := filepath.Join(t.TempDir(), "decoded.wav")
-		cmd := exec.CommandContext(ctx, mpv, "--no-config", "--no-video", "--force-window=no", "--ao=pcm", "--ao-pcm-file="+output,
+		cmd := exec.CommandContext(ctx, mpv, "--no-config", "--no-video", "--force-window=no", "--msg-level=all=warn", "--ao=pcm", "--ao-pcm-file="+output,
 			fmt.Sprintf("--start=%d", position), "--length=4", stream.URL)
 		applyHideWindow(cmd)
-		if err := cmd.Run(); err != nil {
-			t.Fatalf("SoundCloud decoding at %ds failed: %v (remote URL omitted)", position, err)
+		if diagnostic, err := cmd.CombinedOutput(); err != nil {
+			// Signed stream URLs and their query parameters must not enter audit logs.
+			safe := regexp.MustCompile(`https?://[^\s]+`).ReplaceAllString(string(diagnostic), "[remote URL omitted]")
+			if len(safe) > 2000 {
+				safe = safe[:2000]
+			}
+			t.Fatalf("SoundCloud decoding at %ds failed: %v\n%s", position, err, safe)
 		}
 		pcm, err := readPCM16(output)
 		if err != nil {
