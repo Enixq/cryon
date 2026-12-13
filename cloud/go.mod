@@ -5,7 +5,7 @@ go 1.26.12
 require (
 	github.com/go-chi/chi/v5 v5.5.0
 	github.com/google/uuid v1.6.0
-	github.com/jackc/pgx/v5 v5.7.6
+	github.com/jackc/pgx/v5 v5.9.2
 	golang.org/x/crypto v0.60.0
 )
 
