@@ -137,6 +137,7 @@ type App struct {
 	detachedDevices     map[string]bool
 	remoteRevision      uint64
 	events              *apiEventHub
+	lan                 lanService
 	// validationErrors хранит только результат явной проверки API в текущем
 	// запуске. Это не подменяет конфигурационный статус, а дополняет его.
 	validationErrors map[domain.ServiceID]string
@@ -747,6 +748,7 @@ func (a *App) loadLocalLibraryCache(ctx context.Context) {
 }
 
 func (a *App) shutdown(_ context.Context) {
+	a.stopLANServer()
 	a.dj.Lock()
 	if a.dj.cancel != nil {
 		a.dj.cancel()
