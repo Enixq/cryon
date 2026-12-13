@@ -43,6 +43,9 @@ jobs:
       - name: Check reachable Go vulnerabilities
         run: go run golang.org/x/vuln/cmd/govulncheck@latest ./internal/...
 
+      - name: Fuzz upstream stream range headers
+        run: go test ./internal/core -run '^$' -fuzz '^FuzzContentRange$' -fuzztime=15s -parallel=2
+
   frontend:
     runs-on: ubuntu-latest
     steps:
