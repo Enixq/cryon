@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from "react";
-import { Heart, ListMusic, Maximize2, Minimize2, Play, X } from "lucide-react";
+import { Heart, Maximize2, Minimize2, X } from "lucide-react";
 import { usePlaybackView as usePlayerStore } from "../shared/lib/playbackView";
 import { useUiStore } from "../store/uiStore";
 import type { Track } from "../shared/types";
 import { Cover } from "../shared/ui/Cover";
 import { TrackQuickActions } from "../shared/ui/TrackQuickActions";
-import { formatDuration, pluralWithCount } from "../shared/lib/format";
+import { pluralWithCount } from "../shared/lib/format";
 import { useFavoriteIds } from "../shared/lib/useFavorites";
 import { useTrackCover } from "../shared/lib/useTrackCover";
 import { useCoverPalette } from "../shared/lib/useCoverPalette";

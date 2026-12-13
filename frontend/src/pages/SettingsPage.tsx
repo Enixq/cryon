@@ -27,7 +27,6 @@ import { RecommendationSettings } from "../shared/ui/RecommendationSettings";
 import { CloudProfiles } from "../shared/ui/CloudProfiles";
 import { TabBar, type TabItem } from "../shared/ui/TabBar";
 import { useUiStore } from "../store/uiStore";
-import { usePlayerStore } from "../store/playerStore";
 import { usePlaybackSettingsStore } from "../store/playbackSettingsStore";
 import { usePlaybackDiagnosticsStore } from "../store/playbackDiagnosticsStore";
 import { useFavoriteIds } from "../shared/lib/useFavorites";
@@ -723,12 +722,6 @@ export function SettingsPage() {
       )}
     </div>
   );
-}
-
-/** Мы внутри нативной Android-оболочки (Capacitor)? */
-function isMobileShell(): boolean {
-  const cap = (window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor;
-  return Boolean(cap?.isNativePlatform?.());
 }
 
 function UpdateSection() {

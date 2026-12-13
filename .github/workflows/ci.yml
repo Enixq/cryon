@@ -17,7 +17,7 @@ jobs:
       - name: Setup Go
         uses: actions/setup-go@v5
         with:
-          go-version: '1.26'
+          go-version-file: go.mod
           cache: false
 
       - name: Sync go.sum
@@ -64,3 +64,79 @@ jobs:
       - name: Test
         working-directory: frontend
         run: npm run test
+
+      - name: Lint
+        working-directory: frontend
+        run: npm run lint
+
+  race:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Race detector for portable playback and persistence
+        env:
+          CGO_ENABLED: '1'
+        run: go test -race ./internal/playback ./internal/store/sqlite ./internal/cloud
+
+  android:
+    runs-on: ubuntu-latest
+    env:
+      CRYON_SEPARATE_TEST_APP: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-36 build-tools;36.0.0 ndk;30.0.16138531'
+      - name: Build production frontend and foreground test fixture
+        run: |
+          cd frontend
+          npm ci
+          npm run build
+          cd ..
+          mkdir -p mobile/dist
+          cp -r frontend/dist/. mobile/dist/
+          node android/prepare-foreground-test.mjs
+      - name: Build native Go library for the emulator
+        working-directory: mobile
+        run: |
+          go install golang.org/x/mobile/cmd/gomobile@v0.0.0-20260908204917-8b95e45f8d3e
+          go install golang.org/x/mobile/cmd/gobind@v0.0.0-20260908204917-8b95e45f8d3e
+          gomobile init
+          mkdir -p ../android/app/libs
+          gomobile bind -target=android/amd64 -androidapi 24 -tags cryonmobile -o ../android/app/libs/cryonmobile.aar .
+      - name: Android lint and APK compilation
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew lintDebug assembleDebug assembleDebugAndroidTest --no-daemon
+      - name: Grant the runner access to KVM
+        run: sudo chown "$(id -u):$(id -g)" /dev/kvm
+      - name: Media3 background and foreground scenarios
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          disable-animations: true
+          script: cd android && ./gradlew connectedDebugAndroidTest --no-daemon
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-quality-reports
+          path: |
+            android/app/build/reports/lint-results-debug.*
+            android/app/build/reports/androidTests

@@ -1,7 +1,7 @@
 import { PlaybackStatus } from "../shared/ui/PlaybackStatus";
 import { Outlet, useLocation } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 import { Sidebar } from "./Sidebar";
 import { Topbar } from "./Topbar";
 import { NowPlayingPanel } from "./NowPlayingPanel";
