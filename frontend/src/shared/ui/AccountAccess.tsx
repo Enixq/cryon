@@ -3,6 +3,7 @@ import * as App from "../../../wailsjs/go/main/App";
 import { switchBrowserProfile } from "../lib/profileSession";
 import { stopLocalPlayback } from "../lib/localPlayback";
 import { configureNativeAndroidConnect } from "../lib/nativeAndroidPlayer";
+import { isWailsRuntime } from "../api/client";
 
 export function SavedProfiles() {
   const [profiles, setProfiles] = useState<
@@ -10,6 +11,7 @@ export function SavedProfiles() {
   >([]);
   const [error, setError] = useState("");
   useEffect(() => {
+    if (!isWailsRuntime()) return;
     let active = true;
     void App.CloudSavedProfiles()
       .then((p) => {

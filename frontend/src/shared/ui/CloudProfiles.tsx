@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Cloud, RefreshCw, Smartphone, Download, LogIn } from "lucide-react";
-import { currentAccount, logoutAccount } from "../api/client";
+import { currentAccount, isWailsRuntime, logoutAccount } from "../api/client";
 import { requestAccountLogin } from "../lib/profileSession";
 import * as App from "../../../wailsjs/go/main/App";
 import { AccountSecurity, SavedProfiles } from "./AccountAccess";
@@ -27,6 +27,7 @@ export function CloudProfiles() {
   const [sync, setSync] = useState<SyncStatus>();
   const [historySharing, setHistorySharing] = useState(false);
   useEffect(() => {
+    if (!isWailsRuntime()) return;
     void App.CloudHistorySharing()
       .then(setHistorySharing)
       .catch(() => {});
@@ -49,14 +50,20 @@ export function CloudProfiles() {
   }, [profile]);
   useEffect(() => {
     let active = true;
-    void App.CloudActiveProfile()
-      .then((p) => {
-        if (active) setProfile(p);
-      })
-      .catch(() => {});
+    if (isWailsRuntime()) {
+      void App.CloudActiveProfile()
+        .then((p) => {
+          if (active) setProfile(p);
+        })
+        .catch(() => {});
+    }
     void currentAccount()
       .then((a) => {
-        if (active) setEmail(a?.email || "");
+        if (!active) return;
+        setEmail(a?.email || "");
+        if (!isWailsRuntime() && a) {
+          setProfile({ id: a.id, name: a.login, guest: a.isGuest });
+        }
       })
       .catch(() => {});
     return () => {

@@ -11,6 +11,7 @@ vi.mock("../../../wailsjs/go/main/App", () => ({
   CloudHistorySharing: vi.fn(async () => false),
 }));
 vi.mock("../api/client", () => ({
+  isWailsRuntime: () => true,
   currentAccount: vi.fn(async () => ({ isGuest: true })),
   logoutAccount: vi.fn(),
 }));
