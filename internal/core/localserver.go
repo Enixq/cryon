@@ -90,7 +90,7 @@ var streamProxyClient = &http.Client{
 	Timeout: 0,
 	// Редиректы googlevideo/сервисов проходим сами — заголовок Range должен
 	// уехать и на конечный хост.
-	CheckRedirect: func(*http.Request, []*http.Request) error { return nil },
+	CheckRedirect: limitStreamRedirects,
 }
 
 // streamDownloadClient — клиент скачивания потока в кэш. Фазовые таймауты, а не
@@ -110,7 +110,14 @@ var streamDownloadClient = &http.Client{
 		MaxIdleConns:          8,
 		IdleConnTimeout:       90 * time.Second,
 	},
-	CheckRedirect: func(*http.Request, []*http.Request) error { return nil },
+	CheckRedirect: limitStreamRedirects,
+}
+
+func limitStreamRedirects(_ *http.Request, via []*http.Request) error {
+	if len(via) >= 10 {
+		return errors.New("слишком много перенаправлений аудиопотока")
+	}
+	return nil
 }
 
 // streamProxyHeaders — заголовки запроса, которые имеет смысл передать наверх.
