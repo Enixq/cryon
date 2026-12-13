@@ -799,6 +799,9 @@ class BackgroundPlaybackTest {
                 .put("resolveRequests", fixture.resolveRequests.get()).put("retainedFixtureRequests", fixture.radioInputs.size + fixture.djInputs.size + fixture.djEvents.size)
                 .put("queueSize", state().optJSONArray("queue")?.length() ?: 0)
                 .put("cacheBytes", context.cacheDir.walkTopDown().filter { it.isFile }.sumOf { it.length() })
+                .put("media3CacheBytes", java.io.File(context.cacheDir, "audio-cache").walkTopDown().filter { it.isFile }.sumOf { it.length() })
+                .put("goStreamCacheBytes", java.io.File(context.filesDir, "quality-phase2/streams").walkTopDown().filter { it.isFile }.sumOf { it.length() })
+                .put("webViewProfileBytes", java.io.File(context.applicationInfo.dataDir, "app_webview").walkTopDown().filter { it.isFile }.sumOf { it.length() })
             output.appendText(metrics.toString() + "\n")
             android.util.Log.i("CryonQualityPhase2", metrics.toString())
         }
