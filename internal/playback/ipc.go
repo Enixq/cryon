@@ -21,13 +21,13 @@ func (c *Controller) sendCommandLocked(command string, args ...any) error {
 		return fmt.Errorf("подключение к mpv IPC не удалось: %w", err)
 	}
 	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(2 * time.Second))
 
 	payload := map[string]any{"command": append([]any{command}, args...)}
 	if err := json.NewEncoder(conn).Encode(payload); err != nil {
 		return fmt.Errorf("отправка команды mpv не удалась: %w", err)
 	}
 
-	_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
 	var response map[string]any
 	if err := json.NewDecoder(bufio.NewReader(conn)).Decode(&response); err != nil {
 		return fmt.Errorf("чтение ответа mpv не удалось: %w", err)
@@ -49,12 +49,12 @@ func (c *Controller) queryFloatLocked(property string) (float64, error) {
 		return 0, err
 	}
 	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(2 * time.Second))
 
 	payload := map[string]any{"command": []any{"get_property", property}}
 	if err := json.NewEncoder(conn).Encode(payload); err != nil {
 		return 0, err
 	}
-	_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
 	var response map[string]any
 	if err := json.NewDecoder(bufio.NewReader(conn)).Decode(&response); err != nil {
 		return 0, err
@@ -99,12 +99,12 @@ func (c *Controller) queryBoolLocked(property string) (bool, error) {
 		return false, err
 	}
 	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(2 * time.Second))
 
 	payload := map[string]any{"command": []any{"get_property", property}}
 	if err := json.NewEncoder(conn).Encode(payload); err != nil {
 		return false, err
 	}
-	_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
 	var response map[string]any
 	if err := json.NewDecoder(bufio.NewReader(conn)).Decode(&response); err != nil {
 		return false, err

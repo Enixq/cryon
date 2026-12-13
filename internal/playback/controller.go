@@ -18,6 +18,8 @@ import (
 	"time"
 
 	"Cryon2/internal/logging"
+
+	"github.com/google/uuid"
 )
 
 // Backend — активный движок воспроизведения.
@@ -80,7 +82,9 @@ func New(preferredPath string) *Controller {
 	if p := findMPV(preferredPath); p != "" {
 		c.mpvPath = p
 		c.backend = BackendMPV
-		c.ipcPath = defaultIPCPath()
+		// Independent controllers (including a portable and installed copy)
+		// must never send commands to another mpv instance's pipe/socket.
+		c.ipcPath = defaultIPCPath() + "-" + uuid.NewString()
 		logging.L().Info("mpv найден, локальное воспроизведение доступно", "path", p)
 	} else {
 		logging.L().Info("mpv не найден — воспроизведение через фронтенд (HTML5 audio)")
@@ -113,6 +117,11 @@ func (c *Controller) PlayAt(trackID, streamURL string, positionS float64) error 
 	defer c.mu.Unlock()
 
 	c.stopProcessLocked()
+	// A failed replacement must not leave the previous transport state visible
+	// to the frontend. The old process has already been stopped above, so the
+	// controller is idle until the new process is fully ready.
+	c.state = "idle"
+	c.trackID = ""
 
 	_ = os.Remove(c.ipcPath)
 	args := []string{
