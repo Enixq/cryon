@@ -110,3 +110,30 @@ func TestLiveMPVVolumeSurvivesReplacementAndIndependentController(t *testing.T) 
 		t.Fatalf("pausing the first controller affected the second: pause=%v, error=%v", paused, err)
 	}
 }
+
+func TestLiveMPVReportsKilledTransport(t *testing.T) {
+	if os.Getenv("CRYON_MPV_IT") != "1" {
+		t.Skip("live mpv test disabled")
+	}
+	c := New(os.Getenv("CRYON_MPV_PATH"))
+	defer c.Shutdown()
+	if err := c.Play("killed", liveSilenceFile(t)); err != nil {
+		t.Fatal(err)
+	}
+	c.mu.Lock()
+	err := c.cmd.Process.Kill()
+	c.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(200 * time.Millisecond)
+	if got := c.Status(); got.State != "error" || got.Message == "" {
+		t.Fatalf("dead mpv must request recovery, got %+v", got)
+	}
+	if err := c.Play("recovered", liveSilenceFile(t)); err != nil {
+		t.Fatal(err)
+	}
+	if got := c.Status(); got.State != "playing" || got.TrackID != "recovered" {
+		t.Fatalf("replacement failed: %+v", got)
+	}
+}

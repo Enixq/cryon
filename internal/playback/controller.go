@@ -342,6 +342,15 @@ func (c *Controller) Status() Status {
 		return st
 	}
 	if c.cmd != nil && c.state != "idle" {
+		// idle-active exists even before a network stream has metadata. An IPC
+		// failure here means the transport is gone, rather than duration/time
+		// being temporarily unavailable. Report it so the UI can recover.
+		idle, err := c.queryBoolLocked("idle-active")
+		if err != nil {
+			st.State = "error"
+			st.Message = "Связь с аудиоплеером потеряна"
+			return st
+		}
 		if pos, err := c.queryPositionLocked(); err == nil {
 			st.PositionS = pos
 		}
@@ -351,11 +360,9 @@ func (c *Controller) Status() Status {
 		if eof, err := c.queryEOFLocked(); err == nil {
 			st.EOF = eof
 		}
-		if !st.EOF && time.Since(c.startedAt) > 3*time.Second {
-			if idle, err := c.queryBoolLocked("idle-active"); err == nil && idle {
-				st.State = "error"
-				st.Message = "Плеер не смог открыть аудиопоток"
-			}
+		if !st.EOF && idle && time.Since(c.startedAt) > 3*time.Second {
+			st.State = "error"
+			st.Message = "Плеер не смог открыть аудиопоток"
 		}
 	}
 	return st
