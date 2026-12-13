@@ -36,10 +36,10 @@ test("records memory during repeated production UI navigation after warmup", asy
   async function sample(stage: string, cycles: number) {
     const heap = await cdp.send("Runtime.getHeapUsage");
     const dom = await cdp.send("Memory.getDOMCounters");
-    const performance = await cdp.send("Performance.getMetrics");
+    const performanceMetrics = await cdp.send("Performance.getMetrics");
     appendFileSync(output, JSON.stringify({
       stage, elapsedSeconds: (performance.now() - begin) / 1000, cycles,
-      heap, dom, performance: performance.metrics,
+      heap, dom, performance: performanceMetrics.metrics,
       pageErrors: errors.length,
       route: new URL(page.url()).hash,
     }) + "\n");
