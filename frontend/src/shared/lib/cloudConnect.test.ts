@@ -157,4 +157,34 @@ describe("Cryon Connect player boundary", () => {
     expect(api.CloudConnectHeartbeatForProfile).not.toHaveBeenCalled();
     expect(api.CloudConnectPollForProfile).not.toHaveBeenCalled();
   });
+
+  it("keeps local playback running during a temporary Cloud outage", async () => {
+    vi.useFakeTimers();
+    account.mockResolvedValue({ isGuest: false });
+    api.CloudActiveProfile.mockResolvedValue({ id: "profile-a", guest: false });
+    api.GetSetting.mockResolvedValue("true");
+    api.CloudConnectHeartbeatForProfile
+      .mockResolvedValueOnce({ deviceId: "pc", ownerDeviceId: "pc", ownerRevision: 1 })
+      .mockRejectedValue(new Error("server offline"));
+    api.CloudConnectDevices.mockResolvedValue([]);
+    api.CloudConnectPollForProfile.mockResolvedValue([]);
+    usePlayerStore.setState({ isPlaying: true });
+
+    const stop = startCloudConnect();
+    await vi.advanceTimersByTimeAsync(30_000);
+
+    expect(usePlayerStore.getState().isPlaying).toBe(true);
+    expect(useConnectStore.getState().error).toContain("недоступен");
+    // Reconnection alone does not interrupt playback. A confirmed transfer to
+    // another device still does, so the outage fix preserves handoff semantics.
+    api.CloudConnectHeartbeatForProfile.mockResolvedValue({ deviceId: "pc", ownerDeviceId: "pc", ownerRevision: 1 });
+    window.dispatchEvent(new Event("online"));
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(usePlayerStore.getState().isPlaying).toBe(true);
+    expect(useConnectStore.getState().error).toBe("");
+    api.CloudConnectHeartbeatForProfile.mockResolvedValue({ deviceId: "pc", ownerDeviceId: "phone", ownerRevision: 2 });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(usePlayerStore.getState().isPlaying).toBe(false);
+    stop();
+  });
 });

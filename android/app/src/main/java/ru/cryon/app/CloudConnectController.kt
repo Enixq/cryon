@@ -27,15 +27,18 @@ internal class CloudConnectController(
     private var inflight = false
     private var failures = 0
     private var nextAttempt = 0L
-    private var confirmed = 0L
     private var owner = false
     private var awaitingOwnerUntil = 0L
     private var closed = false
     private val tick = object : Runnable {
         override fun run() {
             if (closed) return
-            if (!CryonPlaybackService.uiForeground && ((owner && SystemClock.elapsedRealtime() - confirmed > 25000) ||
-                (awaitingOwnerUntil > 0 && SystemClock.elapsedRealtime() > awaitingOwnerUntil))) {
+            // Connect is an optional control channel. Temporary loopback/cloud
+            // failures must not pause an already playing Media3 stream. Only an
+            // explicit handoff timeout is allowed to stop playback because the
+            // target may otherwise start while this device still owns audio.
+            if (!CryonPlaybackService.uiForeground && awaitingOwnerUntil > 0 &&
+                SystemClock.elapsedRealtime() > awaitingOwnerUntil) {
                 pause(); owner = false; awaitingOwnerUntil = 0
             }
             runOnce()
@@ -91,9 +94,10 @@ internal class CloudConnectController(
                     inflight = false; failures = (failures + 1).coerceAtMost(6)
                     nextAttempt = SystemClock.elapsedRealtime() + (1000L shl failures) + (0..500).random()
                 }.onSuccess { (presence, commands) ->
-                    failures = 0; nextAttempt = 0; confirmed = SystemClock.elapsedRealtime()
-                    val owns = presence.optString("ownerDeviceId") == presence.optString("deviceId")
-                    if (owner && !owns && awaitingOwnerUntil == 0L) pause()
+                    failures = 0; nextAttempt = 0
+                    val ownerId = presence.optString("ownerDeviceId")
+                    val owns = ownerId.isNotBlank() && ownerId == presence.optString("deviceId")
+                    if (owner && ownerId.isNotBlank() && !owns && awaitingOwnerUntil == 0L) pause()
                     owner = owns
                     if (owns) awaitingOwnerUntil = 0
                     executeNext(base, profile, token, commands, 0)

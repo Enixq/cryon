@@ -258,15 +258,17 @@ export function startCloudConnect(): () => void {
   let lastHeartbeat = 0;
   let failures = 0;
   let wasOwner = false;
-  let lastConfirmed = Date.now();
   let pendingHandoffUntil = 0;
   let running = false;
   let sessionProfile = "";
   const lease = setInterval(() => {
-    if (
-      (wasOwner && Date.now() - lastConfirmed > 25000) ||
-      (pendingHandoffUntil > 0 && Date.now() > pendingHandoffUntil)
-    ) {
+    // Cloud Connect is an optional control/synchronization channel. A lost
+    // heartbeat must not stop the local audio: the player is fully capable of
+    // continuing with its already resolved stream and pausing here caused the
+    // visible "Connect unavailable" banner to turn into a playback outage.
+    // Stop only while an explicit handoff is waiting for the target to claim
+    // ownership; that is a deliberate safety boundary, not a network timeout.
+    if (pendingHandoffUntil > 0 && Date.now() > pendingHandoffUntil) {
       usePlayerStore.getState().pause();
       pendingHandoffUntil = 0;
     }
@@ -332,7 +334,7 @@ export function startCloudConnect(): () => void {
           usePlayerStore.getState().pause();
         if (presence.ownerDeviceId === presence.deviceId) pendingHandoffUntil = 0;
         wasOwner = presence.ownerDeviceId === presence.deviceId;
-        lastConfirmed = lastHeartbeat = Date.now();
+        lastHeartbeat = Date.now();
         useConnectStore.setState({ presence, enabled, error: "" });
         if (!preferLAN && localStorage.getItem("cryon.device.cloudConnectActive") !== "1") {
           localStorage.setItem("cryon.device.cloudConnectActive", "1");
