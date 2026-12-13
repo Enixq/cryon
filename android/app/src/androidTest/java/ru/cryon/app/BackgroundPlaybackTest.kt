@@ -89,7 +89,7 @@ class BackgroundPlaybackTest {
         }
     }
 
-    private fun start(fixture: Fixture, tracks: JSONArray, radio: Boolean, seed: JSONObject? = null): android.app.Activity {
+    private fun start(fixture: Fixture, tracks: JSONArray, radio: Boolean, seed: JSONObject? = null, awaitPlaying: Boolean = true): android.app.Activity {
         // Android 15 requires an activity or established foreground service to
         // request initial audio focus. Subsequent transitions run in the background.
         val launch = Intent(context, PlaybackTestActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -105,7 +105,7 @@ class BackgroundPlaybackTest {
             putExtra(CryonPlaybackService.EXTRA_STREAM_URL, fixture.base + "/stream/first")
             putExtra(CryonPlaybackService.EXTRA_AUTO_PLAY, true)
         }
-        waitFor { state().optBoolean("playing") }
+        if (awaitPlaying) waitFor { state().optBoolean("playing") }
         // Keep the task present, as with pressing Home. Finishing its root can
         // trigger onTaskRemoved, which deliberately stops playback.
         instrumentation.runOnMainSync { activity.moveTaskToBack(true) }
@@ -412,13 +412,151 @@ class BackgroundPlaybackTest {
         }
     }
 
-    private class Fixture(private val durationSeconds: Int = 2) : AutoCloseable {
+    @Test fun permanentStreamFailureDoesNotRetryForever() {
+        Fixture(30).use { fixture ->
+            fixture.streamOnline = false
+            fixture.fallbackResolves = true
+            start(fixture, JSONArray().put(fixture.track(0)).put(fixture.track(1)), false, awaitPlaying = false)
+            waitFor(20_000) { state().optString("state") == CryonPlaybackService.STATE_ERROR && !state().optBoolean("autoPlay") }
+            val attempts = fixture.fallbackRequests.get()
+            Thread.sleep(2000)
+            check(fixture.fallbackRequests.get() == attempts && attempts <= 2) { "Unbounded recovery: ${fixture.fallbackRequests}" }
+            fixture.streamOnline = true
+            command(CryonPlaybackService.ACTION_RESUME)
+            waitFor { state().optBoolean("playing") && state().optString("trackId") == fixture.id(0) }
+            command(CryonPlaybackService.ACTION_NEXT)
+            waitFor { state().optBoolean("playing") && state().optString("trackId") == fixture.id(1) }
+        }
+    }
+
+    /** One uninterrupted run; 1/3/6 hour checkpoints are not separate restarts. */
+    @Test fun extendedMixedPlaybackSoak() {
+        val args = InstrumentationRegistry.getArguments()
+        val seconds = args.getString("cryonExtendedSoakSeconds")?.toIntOrNull() ?: 0
+        val foregroundInterval = args.getString("cryonForegroundIntervalSeconds")?.toLongOrNull()?.coerceAtLeast(30) ?: 300L
+        org.junit.Assume.assumeTrue("Explicit audit run, 60..43200 seconds", seconds in 60..43200)
+        val musicPath = args.getString("cryonMusicFile")
+        val music = musicPath?.let { java.io.File(it).inputStream().use { input ->
+            val buffer = ByteArray(128_000)
+            buffer.copyOf(input.read(buffer).also { check(it > 32_000) { "Missing compressed music fixture" } })
+        } }
+        org.junit.Assume.assumeTrue("Provide an actual compressed music sample", music != null)
+        val output = java.io.File(context.getExternalFilesDir(null), "quality-phase2-memory-$seconds.jsonl")
+        check(!output.exists()) { "Preserve the previous audit output before another run: $output" }
+        fun goMemory(collect: Boolean): Any = runCatching {
+            JSONObject(mobile.Mobile::class.java.getMethod("qualityMemoryStats", Boolean::class.javaPrimitiveType)
+                .invoke(null, collect) as String)
+        }.getOrElse { JSONObject().put("unavailable", it.javaClass.simpleName) }
+        fun sample(stage: String, elapsed: Long, fixture: Fixture) {
+            val m = android.os.Debug.MemoryInfo()
+            android.os.Debug.getMemoryInfo(m)
+            val jvm = Runtime.getRuntime()
+            val metrics = JSONObject().put("stage", stage).put("elapsedSeconds", elapsed)
+                .put("pssKb", m.totalPss).put("privateDirtyKb", m.totalPrivateDirty)
+                .put("javaUsedBytes", jvm.totalMemory() - jvm.freeMemory())
+                .put("nativeAllocatedBytes", android.os.Debug.getNativeHeapAllocatedSize())
+                .put("summary", JSONObject(m.memoryStats)).put("gc", JSONObject(android.os.Debug.getRuntimeStats()))
+                .put("threads", Thread.getAllStackTraces().size).put("processCpuMs", android.os.Process.getElapsedCpuTime())
+                .put("go", goMemory(false)).put("historyRequests", fixture.historyRequests.get())
+                .put("resolveRequests", fixture.resolveRequests.get()).put("retainedFixtureRequests", fixture.radioInputs.size + fixture.djInputs.size + fixture.djEvents.size)
+                .put("queueSize", state().optJSONArray("queue")?.length() ?: 0)
+                .put("cacheBytes", context.cacheDir.walkTopDown().filter { it.isFile }.sumOf { it.length() })
+            output.appendText(metrics.toString() + "\n")
+            android.util.Log.i("CryonQualityPhase2", metrics.toString())
+        }
+        Fixture(5, recordRequests = false, compressedMusic = music).use { fixture ->
+            mobile.Mobile.start(java.io.File(context.filesDir, "quality-phase2").absolutePath)
+            fixture.cloudEnabled = true
+            try {
+                val activity = start(fixture, JSONArray().put(fixture.track(0)).put(fixture.track(1)), true) as PlaybackTestActivity
+                command(CryonPlaybackService.ACTION_VOLUME) { putExtra(CryonPlaybackService.EXTRA_VOLUME, 0) }
+                command(CryonPlaybackService.ACTION_CLOUD_CONNECT) {
+                    putExtra(CryonPlaybackService.EXTRA_QUEUE, JSONObject().put("enabled", true).put("baseUrl", fixture.base).put("profileId", "test-profile").toString())
+                }
+                waitFor { state().optBoolean("playing") }
+                instrumentation.uiAutomation.executeShellCommand("input keyevent 223").close()
+                val begin = SystemClock.elapsedRealtime()
+                var nextSample = 0L
+                var nextControl = 60L
+                var nextForeground = foregroundInterval
+                var previousId = ""
+                var transitions = 0
+                var lastMovement = begin
+                var previousPosition = -1L
+                while (true) {
+                    val now = SystemClock.elapsedRealtime()
+                    val elapsed = (now - begin) / 1000
+                    if (elapsed >= seconds) break
+                    val observed = state()
+                    check(observed.optString("state") != CryonPlaybackService.STATE_ERROR && observed.optBoolean("autoPlay")) { "Unexpected interruption after ${elapsed}s: $observed" }
+                    val id = observed.optString("trackId")
+                    val position = observed.optLong("positionMs")
+                    if (id != previousId || position != previousPosition) lastMovement = now
+                    check(now - lastMovement < 30_000) { "No audio progress for 30 seconds: $observed" }
+                    if (id != previousId && id.isNotBlank()) transitions++
+                    previousId = id; previousPosition = position
+                    if (elapsed >= nextSample) {
+                        sample("playing", elapsed, fixture)
+                        android.util.Log.i("CryonQualityPhase2", "transitions=$transitions elapsed=$elapsed")
+                        nextSample += 30
+                    }
+                    if (elapsed >= nextControl) {
+                        command(CryonPlaybackService.ACTION_PAUSE)
+                        waitFor { !state().optBoolean("playing") }
+                        command(CryonPlaybackService.ACTION_SEEK) { putExtra(CryonPlaybackService.EXTRA_POSITION_MS, 1000L) }
+                        command(CryonPlaybackService.ACTION_VOLUME) { putExtra(CryonPlaybackService.EXTRA_VOLUME, if (nextControl % 120 == 0L) 17 else 0) }
+                        command(CryonPlaybackService.ACTION_RESUME)
+                        waitFor { state().optBoolean("playing") }
+                        nextControl += 60
+                    }
+                    // Outage only the isolated Cloud fixture, never the host network.
+                    fixture.cloudOnline = elapsed % 600 !in 300..324
+                    if (elapsed >= nextForeground) {
+                        instrumentation.uiAutomation.executeShellCommand("input keyevent 224").close()
+                        instrumentation.uiAutomation.executeShellCommand("wm dismiss-keyguard").close()
+                        instrumentation.runOnMainSync {
+                            activity.loadFixture(fixture.base, state().optJSONArray("queue")?.toString() ?: "[]")
+                            context.startActivity(Intent(context, PlaybackTestActivity::class.java)
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
+                        }
+                        waitFor { CryonPlaybackService.uiForeground }
+                        Thread.sleep(1500)
+                        check(state().optBoolean("autoPlay")) { "Foreground return stopped playback" }
+                        sample("foreground", elapsed, fixture)
+                        instrumentation.runOnMainSync { activity.moveTaskToBack(true); activity.releaseWebView() }
+                        CryonPlaybackService.uiForeground = false
+                        instrumentation.uiAutomation.executeShellCommand("input keyevent 223").close()
+                        nextForeground += foregroundInterval
+                    }
+                    Thread.sleep(500)
+                }
+                sample("completed", seconds.toLong(), fixture)
+                check(transitions >= seconds / 15) { "Too few transitions: $transitions" }
+            } finally {
+                instrumentation.uiAutomation.executeShellCommand("input keyevent 224").close()
+                command(CryonPlaybackService.ACTION_STOP)
+                instrumentation.runOnMainSync { context.stopService(Intent(context, CryonPlaybackService::class.java)) }
+                mobile.Mobile.stop()
+                Thread.sleep(3000)
+                sample("released-before-gc", seconds.toLong(), fixture)
+                Runtime.getRuntime().gc(); goMemory(true)
+                Thread.sleep(5000)
+                sample("released-after-gc", seconds.toLong(), fixture)
+            }
+        }
+    }
+
+    private class Fixture(private val durationSeconds: Int = 2, private val recordRequests: Boolean = true, private val compressedMusic: ByteArray? = null) : AutoCloseable {
         private val socket = ServerSocket(0)
         private val executor = Executors.newCachedThreadPool()
         val base = "http://127.0.0.1:${socket.localPort}"
         val relatedRequests = AtomicInteger()
         val releaseRequests = AtomicInteger()
         val historyRequests = AtomicInteger()
+        val resolveRequests = AtomicInteger()
+        val fallbackRequests = AtomicInteger()
+        @Volatile var streamOnline = true
+        @Volatile var fallbackResolves = false
         val cloudHeartbeats = AtomicInteger()
         @Volatile var cloudEnabled = false
         @Volatile var cloudOnline = true
@@ -465,9 +603,9 @@ class BackgroundPlaybackTest {
                                 }
                                 path == "/v1/library/feedback" -> { feedbackScores.add(json.optInt("score")); "{}".toByteArray() }
                                 path == "/v1/library/history" -> { historyRequests.incrementAndGet(); "{}".toByteArray() }
-                                path == "/v1/intelligence/feedback" -> { djEvents.add(json); "{}".toByteArray() }
+                                path == "/v1/intelligence/feedback" -> { if (recordRequests) djEvents.add(json); "{}".toByteArray() }
                                 path == "/v1/intelligence/radio" && intelligenceEnabled -> {
-                                    djInputs.add(json)
+                                    if (recordRequests) djInputs.add(json)
                                     val candidates = JSONArray().apply { repeat(4) {
                                         val track = track(nextTrack.getAndIncrement())
                                         put(JSONObject().put("id", track.getString("id").substringAfter(':')).put("service", "youtube").put("title", track.getString("title")).put("artists", JSONArray().put("Artist")).put("durationMs", 2000)
@@ -475,13 +613,15 @@ class BackgroundPlaybackTest {
                                     } }
                                     JSONObject().put("sessionId", "test-session").put("tracks", candidates).toString().toByteArray()
                                 }
-                                path.startsWith("/stream/") -> wav
-                                path == "/v1/playback/resolve" -> {
+                                path.startsWith("/stream/") -> compressedMusic ?: wav
+                                path == "/v1/playback/resolve" || (path == "/v1/playback/fallback" && fallbackResolves) -> {
+                                    resolveRequests.incrementAndGet()
+                                    if (path == "/v1/playback/fallback") fallbackRequests.incrementAndGet()
                                     Thread.sleep(resolveDelayMs)
                                     JSONObject().put("track", json.getJSONObject("track")).put("streamUrl", "/stream/" + json.getJSONObject("track").getString("id")).toString().toByteArray()
                                 }
                                 path == "/v1/recommendations/related" -> {
-                                    radioInputs.add(json)
+                                    if (recordRequests) radioInputs.add(json)
                                     relatedRequests.incrementAndGet()
                                     Thread.sleep(relatedDelayMs)
                                     JSONArray().apply { repeat(4) { val track = track(nextTrack.getAndIncrement()); put(JSONObject().put("id", track.getString("id").substringAfter(':')).put("service", "youtube").put("title", track.getString("title")).put("artists", JSONArray().put("Artist")).put("durationMs", 2000)) } }.toString().toByteArray()
@@ -494,7 +634,8 @@ class BackgroundPlaybackTest {
                                 else -> "{}".toByteArray()
                             }
                             peer.getOutputStream().apply {
-                                write("HTTP/1.1 200 OK\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Headers: *\r\nAccess-Control-Allow-Methods: *\r\nContent-Length: ${response.size}\r\nContent-Type: ${if (path.startsWith("/stream/")) "audio/wav" else "application/json"}\r\nConnection: close\r\n\r\n".toByteArray())
+                                val status = if (path.startsWith("/stream/") && !streamOnline && headers["range"] != "bytes=0-0") "503 Service Unavailable" else "200 OK"
+                                write("HTTP/1.1 $status\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Headers: *\r\nAccess-Control-Allow-Methods: *\r\nContent-Length: ${response.size}\r\nContent-Type: ${if (path.startsWith("/stream/")) if (compressedMusic != null) "audio/mpeg" else "audio/wav" else "application/json"}\r\nConnection: close\r\n\r\n".toByteArray())
                                 write(response); flush()
                             }
                         } }

@@ -29,6 +29,10 @@ class PlaybackTestActivity : android.app.Activity() {
         setContentView(android.widget.FrameLayout(this))
         val base = intent.getStringExtra("testBase") ?: return
         val queue = intent.getStringExtra("testQueue") ?: "[]"
+        loadFixture(base, queue)
+    }
+    fun loadFixture(base: String, queue: String) {
+        releaseWebView()
         val loader = WebViewAssetLoader.Builder().addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(this)).build()
         webView = WebView(this).apply {
             settings.javaScriptEnabled = true
@@ -65,8 +69,16 @@ class PlaybackTestActivity : android.app.Activity() {
         }
     }
     override fun onPause() { if (webView != null) CryonPlaybackService.uiForeground = false; super.onPause() }
+    fun releaseWebView() {
+        if (webView != null) {
+            unregisterReceiver(receiver)
+            setContentView(android.widget.FrameLayout(this))
+            webView?.destroy()
+            webView = null
+        }
+    }
     override fun onDestroy() {
-        if (webView != null) { unregisterReceiver(receiver); webView?.destroy(); webView = null }
+        releaseWebView()
         super.onDestroy()
     }
 }

@@ -76,6 +76,9 @@ class CryonPlaybackService : MediaSessionService() {
     private var syncingLocally = false
     private var syncSeekNonce = 0L
     private var recovering = false
+    private var recoveryTrackId = ""
+    private var recoveryAttempts = 0
+    private var recoveryPlayedMs = 0L
     private var historyRecordedId = ""
     private var waitingAfterError = false
     private var commandId = 0L
@@ -94,7 +97,13 @@ class CryonPlaybackService : MediaSessionService() {
         if (previous != null && p.isPlaying) {
             val elapsed = now - previous[1]
             val delta = position - previous[0]
-            if (elapsed in 0..5000 && delta > 0 && delta <= minOf(5000L, elapsed * 3 / 2 + 200)) heard += delta
+            if (elapsed in 0..5000 && delta > 0 && delta <= minOf(5000L, elapsed * 3 / 2 + 200)) {
+                heard += delta
+                if (recoveryTrackId == id) {
+                    recoveryPlayedMs += delta
+                    if (recoveryPlayedMs >= 5000) recoveryAttempts = 0
+                }
+            }
         }
         listening[id] = longArrayOf(position, now, heard)
         if (listening.size > 100) listening.remove(listening.keys.first())
@@ -283,6 +292,7 @@ class CryonPlaybackService : MediaSessionService() {
                 generation++
                 preloadingNext = false
                 recovering = false
+                recoveryAttempts = 0
                 historyRecordedId = ""
                 waitingAfterError = false
                 keepPlaying = intent.getBooleanExtra(EXTRA_AUTO_PLAY, false)
@@ -325,7 +335,12 @@ class CryonPlaybackService : MediaSessionService() {
                 syncSeekNonce = config.optLong("seekNonce")
             }
             ACTION_PAUSE -> { keepPlaying = false; playbackPlayer.pause(); publishState(stateFor(playbackPlayer)) }
-            ACTION_RESUME -> { keepPlaying = true; playbackPlayer.play(); resumeAfterLatePreload() }
+            ACTION_RESUME -> {
+                keepPlaying = true
+                val error = playbackPlayer.playerError
+                if (error != null) { recoveryAttempts = 0; recoverCurrent(error) }
+                else { playbackPlayer.play(); resumeAfterLatePreload() }
+            }
             ACTION_LIKE -> rateCurrent(1)
             ACTION_DISLIKE -> rateCurrent(-1)
             ACTION_NEXT -> skipNext()
@@ -397,12 +412,15 @@ class CryonPlaybackService : MediaSessionService() {
 
     private fun publishState(state: String, error: String? = null) {
         val playbackPlayer = player ?: return
+        // Media3 can publish IDLE/isPlaying=false after onPlayerError. Keep a
+        // terminal error visible until an explicit retry or replacement.
+        val terminalError = playbackPlayer.playerError?.takeIf { !recovering && !keepPlaying && currentTrackId.isNotBlank() }
         val durationMs = playbackPlayer.duration.takeIf { it != C.TIME_UNSET }?.coerceAtLeast(0L) ?: 0L
-        val payload = JSONObject().put("trackId", currentTrackId).put("state", state)
+        val payload = JSONObject().put("trackId", currentTrackId).put("state", if (terminalError != null) STATE_ERROR else state)
             .put("revision", ++stateRevision)
             .put("playing", playbackPlayer.isPlaying).put("autoPlay", keepPlaying).put("commandId", commandId)
             .put("positionMs", playbackPlayer.currentPosition.coerceAtLeast(0L))
-            .put("durationMs", durationMs).put("error", error.orEmpty())
+            .put("durationMs", durationMs).put("error", error ?: terminalError?.message.orEmpty())
             .put("radioSeed", radioSeed ?: JSONObject.NULL).put("radio", radioEnabled).put("playbackOnThisDevice", syncConfig == null || syncingLocally)
         if (queue.getOrNull(queueIndex)?.optString("id") == currentTrackId) {
             payload.put("queue", JSONArray(queue)).put("currentIndex", queueIndex)
@@ -718,6 +736,17 @@ class CryonPlaybackService : MediaSessionService() {
     private fun recoverCurrent(error: PlaybackException) {
         if (recovering) return
         val spec = queue.getOrNull(queueIndex) ?: run { publishState(STATE_ERROR, error.message); return }
+        if (recoveryTrackId != currentTrackId) { recoveryTrackId = currentTrackId; recoveryAttempts = 0 }
+        if (recoveryAttempts >= 2) {
+            keepPlaying = false
+            player?.pause()
+            publishState(STATE_ERROR, error.message ?: "Не удалось восстановить аудиопоток")
+            return
+        }
+        recoveryAttempts++
+        // Reset the budget only after five seconds of actual playback following
+        // this attempt, rather than a brief READY event on another broken URL.
+        recoveryPlayedMs = 0L
         val position = player?.currentPosition ?: 0L
         val token = generation
         recovering = true
@@ -807,6 +836,9 @@ class CryonPlaybackService : MediaSessionService() {
         val spec = queue.getOrNull(index) ?: return
         generation++
         preloadingNext = false
+        recovering = false
+        recoveryTrackId = spec.optString("id")
+        recoveryAttempts = 0
         keepPlaying = autoPlay
         val token = generation
         worker.execute {
