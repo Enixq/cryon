@@ -7,6 +7,7 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import androidx.media3.session.SessionCommand
 import android.os.Bundle
+import android.os.SystemClock
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -310,6 +311,68 @@ class BackgroundPlaybackTest {
         }
     }
 
+    @Test fun cloudOutagePreservesLocalAudioUntilExplicitOwnershipChange() {
+        Fixture(60).use { fixture ->
+            fixture.cloudEnabled = true
+            try {
+                start(fixture, JSONArray().put(fixture.track(0)).put(fixture.track(1)), false)
+                waitFor { state().optBoolean("playing") }
+                command(CryonPlaybackService.ACTION_CLOUD_CONNECT) {
+                    putExtra(CryonPlaybackService.EXTRA_QUEUE, JSONObject().put("enabled", true)
+                        .put("baseUrl", fixture.base).put("profileId", "test-profile").toString())
+                }
+                waitFor { fixture.cloudHeartbeats.get() > 0 }
+                val confirmed = fixture.cloudHeartbeats.get()
+                fixture.cloudOnline = false
+                val end = SystemClock.elapsedRealtime() + 25_000
+                while (SystemClock.elapsedRealtime() < end) {
+                    check(state().optBoolean("playing") && state().optBoolean("autoPlay")) { "Cloud outage paused local audio: ${state()}" }
+                    Thread.sleep(250)
+                }
+                fixture.cloudOnline = true
+                waitFor(20_000) { fixture.cloudHeartbeats.get() > confirmed }
+                check(state().optBoolean("playing")) { "Reconnect paused the owner" }
+                fixture.cloudOwner = "other-device"
+                waitFor { !state().optBoolean("playing") && !state().optBoolean("autoPlay") }
+            } finally { command(CryonPlaybackService.ACTION_STOP) }
+        }
+    }
+
+    @Test fun screenOffRadioSoak() {
+        val seconds = InstrumentationRegistry.getArguments().getString("cryonSoakSeconds")?.toIntOrNull() ?: 0
+        org.junit.Assume.assumeTrue("Set cryonSoakSeconds=60..3600 for the explicit stability run", seconds in 60..3600)
+        Fixture(1).use { fixture ->
+            try {
+                start(fixture, JSONArray().put(fixture.track(0)).put(fixture.track(1)), true)
+                instrumentation.uiAutomation.executeShellCommand("input keyevent 223").close()
+                Thread.sleep(3000) // Warm up codecs, cache and background workers.
+                val initialPss = android.os.Debug.getPss()
+                val initialThreads = Thread.getAllStackTraces().size
+                var peakPss = initialPss
+                val played = mutableSetOf<String>()
+                val end = SystemClock.elapsedRealtime() + seconds * 1000L
+                var unexpectedPauses = 0
+                while (SystemClock.elapsedRealtime() < end) {
+                    val observed = state()
+                    check(observed.optString("state") != CryonPlaybackService.STATE_ERROR) { "Playback error: $observed" }
+                    if (!observed.optBoolean("playing") && !observed.optBoolean("autoPlay")) unexpectedPauses++
+                    played.add(observed.optString("trackId"))
+                    peakPss = maxOf(peakPss, android.os.Debug.getPss())
+                    Thread.sleep(500)
+                }
+                val metrics = JSONObject().put("seconds", seconds).put("uniqueTracks", played.count { it.isNotBlank() })
+                    .put("historyWrites", fixture.historyRequests.get()).put("unexpectedPauses", unexpectedPauses)
+                    .put("pssStartKb", initialPss).put("pssEndKb", android.os.Debug.getPss()).put("pssPeakKb", peakPss)
+                    .put("threadsStart", initialThreads).put("threadsEnd", Thread.getAllStackTraces().size)
+                android.util.Log.i("CryonQualitySoak", metrics.toString())
+                check(unexpectedPauses == 0 && played.size >= seconds / 3) { "Playback degraded: $metrics" }
+            } finally {
+                instrumentation.uiAutomation.executeShellCommand("input keyevent 224").close()
+                command(CryonPlaybackService.ACTION_STOP)
+            }
+        }
+    }
+
     @Test fun notificationControllerCanSeekAndRateAfterConnectingBeforeTrackLoad() {
         Fixture(30).use { fixture ->
             val activity = instrumentation.startActivitySync(Intent(context, PlaybackTestActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -356,6 +419,10 @@ class BackgroundPlaybackTest {
         val relatedRequests = AtomicInteger()
         val releaseRequests = AtomicInteger()
         val historyRequests = AtomicInteger()
+        val cloudHeartbeats = AtomicInteger()
+        @Volatile var cloudEnabled = false
+        @Volatile var cloudOnline = true
+        @Volatile var cloudOwner = "phone"
         val feedbackScores = java.util.concurrent.CopyOnWriteArrayList<Int>()
         @Volatile var resolveDelayMs = 0L
         @Volatile var relatedDelayMs = 0L
@@ -384,6 +451,18 @@ class BackgroundPlaybackTest {
                             val path = request.getOrElse(1) { "" }
                             val response: ByteArray = when {
                                 request[0] == "OPTIONS" -> "{}".toByteArray()
+                                path == "/api/call" && cloudEnabled -> {
+                                    val result = when (json.optString("method")) {
+                                        "CloudActiveProfile" -> JSONObject().put("id", "test-profile").put("guest", false)
+                                        "CloudConnectHeartbeatForProfile" -> {
+                                            if (cloudOnline) cloudHeartbeats.incrementAndGet()
+                                            JSONObject().put("deviceId", "phone").put("ownerDeviceId", cloudOwner)
+                                        }
+                                        "CloudConnectPollForProfile" -> JSONArray()
+                                        else -> JSONObject()
+                                    }
+                                    JSONObject().put("ok", cloudOnline).put("result", result).toString().toByteArray()
+                                }
                                 path == "/v1/library/feedback" -> { feedbackScores.add(json.optInt("score")); "{}".toByteArray() }
                                 path == "/v1/library/history" -> { historyRequests.incrementAndGet(); "{}".toByteArray() }
                                 path == "/v1/intelligence/feedback" -> { djEvents.add(json); "{}".toByteArray() }

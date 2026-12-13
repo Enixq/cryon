@@ -5,6 +5,7 @@ package playback
 import (
 	"encoding/binary"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"testing"
@@ -19,6 +20,26 @@ func TestLiveMPVStartsAtRequestedPosition(t *testing.T) {
 	if mpvPath == "" {
 		t.Fatal("CRYON_MPV_PATH must point to mpv")
 	}
+	path := liveSilenceFile(t)
+	controller := New(mpvPath)
+	controller.ipcPath = fmt.Sprintf(`\\.\pipe\cryon-position-test-%d-%d`, os.Getpid(), time.Now().UnixNano())
+	defer controller.Shutdown()
+	if err := controller.PlayAt("test", path, 71); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		status := controller.Status()
+		if status.PositionS >= 70 && status.PositionS < 80 {
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	t.Fatalf("mpv did not reach the requested position: %+v", controller.Status())
+}
+
+func liveSilenceFile(t *testing.T) string {
+	t.Helper()
 	const sampleRate = 8000
 	const dataSize = sampleRate * 2 * 90
 	data := make([]byte, 44+dataSize)
@@ -38,19 +59,54 @@ func TestLiveMPVStartsAtRequestedPosition(t *testing.T) {
 	if err := os.WriteFile(path, data, 0600); err != nil {
 		t.Fatal(err)
 	}
-	controller := New(mpvPath)
-	controller.ipcPath = fmt.Sprintf(`\\.\pipe\cryon-position-test-%d-%d`, os.Getpid(), time.Now().UnixNano())
-	defer controller.Shutdown()
-	if err := controller.PlayAt("test", path, 71); err != nil {
+	return path
+}
+
+func TestLiveMPVVolumeSurvivesReplacementAndIndependentController(t *testing.T) {
+	if os.Getenv("CRYON_MPV_IT") != "1" {
+		t.Skip("live mpv test disabled")
+	}
+	mpvPath := os.Getenv("CRYON_MPV_PATH")
+	if mpvPath == "" {
+		t.Fatal("CRYON_MPV_PATH must point to mpv")
+	}
+	path := liveSilenceFile(t)
+	first, second := New(mpvPath), New(mpvPath)
+	defer first.Shutdown()
+	defer second.Shutdown()
+	checkVolume := func(c *Controller, want int) {
+		t.Helper()
+		c.mu.Lock()
+		got, err := c.queryFloatLocked("volume")
+		c.mu.Unlock()
+		if err != nil || math.Abs(got-float64(want)) > 0.1 {
+			t.Fatalf("actual mpv volume: got %g, want %d, error %v", got, want, err)
+		}
+	}
+	for i, volume := range []int{23, 0, 51} {
+		if err := first.SetVolume(volume); err != nil {
+			t.Fatal(err)
+		}
+		if err := first.Play(fmt.Sprintf("track-%d", i), path); err != nil {
+			t.Fatal(err)
+		}
+		checkVolume(first, volume)
+	}
+	if err := second.SetVolume(83); err != nil {
 		t.Fatal(err)
 	}
-	deadline := time.Now().Add(10 * time.Second)
-	for time.Now().Before(deadline) {
-		status := controller.Status()
-		if status.PositionS >= 70 && status.PositionS < 80 {
-			return
-		}
-		time.Sleep(100 * time.Millisecond)
+	if err := second.Play("independent-track", path); err != nil {
+		t.Fatal(err)
 	}
-	t.Fatalf("mpv did not reach the requested position: %+v", controller.Status())
+	checkVolume(first, 51)
+	checkVolume(second, 83)
+	if err := first.Pause(); err != nil {
+		t.Fatal(err)
+	}
+	second.mu.Lock()
+	paused, err := second.queryBoolLocked("pause")
+	second.mu.Unlock()
+	if err != nil || paused {
+		t.Fatalf("pausing the first controller affected the second: pause=%v, error=%v", paused, err)
+	}
 }
