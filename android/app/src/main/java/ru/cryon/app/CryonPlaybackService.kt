@@ -44,6 +44,7 @@ import org.json.JSONObject
  * the next stream itself over the loopback API, well before the current track
  * ends; the UI only mirrors what the player has already done.
  */
+@androidx.annotation.OptIn(markerClass = [androidx.media3.common.util.UnstableApi::class])
 class CryonPlaybackService : MediaSessionService() {
     private var mediaSession: MediaSession? = null
     private var player: ExoPlayer? = null
@@ -78,6 +79,10 @@ class CryonPlaybackService : MediaSessionService() {
     private var historyRecordedId = ""
     private var waitingAfterError = false
     private var commandId = 0L
+    // Every state publication gets a local monotonic revision. The WebView can
+    // receive a delayed broadcast after focus/visibility restoration; the
+    // revision lets it ignore that stale snapshot without guessing from the
+    // track position.
     private var tickerScheduled = false
     private val listening = mutableMapOf<String, LongArray>()
     private fun observeListening(p: Player) {
@@ -266,7 +271,13 @@ class CryonPlaybackService : MediaSessionService() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
         val playbackPlayer = player ?: return START_NOT_STICKY
-        commandId = maxOf(commandId, intent?.getLongExtra(EXTRA_COMMAND_ID, 0L) ?: 0L)
+        val incomingCommandId = intent?.getLongExtra(EXTRA_COMMAND_ID, 0L) ?: 0L
+        // startService calls can be queued from the WebView and a media
+        // notification at the same time. A late transport command must never
+        // undo a newer user action. Queue/configuration messages use id=0 and
+        // intentionally remain unordered.
+        if (incomingCommandId > 0L && incomingCommandId < commandId) return START_NOT_STICKY
+        commandId = maxOf(commandId, incomingCommandId)
         when (intent?.action) {
             ACTION_PLAY -> {
                 generation++
@@ -388,6 +399,7 @@ class CryonPlaybackService : MediaSessionService() {
         val playbackPlayer = player ?: return
         val durationMs = playbackPlayer.duration.takeIf { it != C.TIME_UNSET }?.coerceAtLeast(0L) ?: 0L
         val payload = JSONObject().put("trackId", currentTrackId).put("state", state)
+            .put("revision", ++stateRevision)
             .put("playing", playbackPlayer.isPlaying).put("autoPlay", keepPlaying).put("commandId", commandId)
             .put("positionMs", playbackPlayer.currentPosition.coerceAtLeast(0L))
             .put("durationMs", durationMs).put("error", error.orEmpty())
@@ -771,7 +783,9 @@ class CryonPlaybackService : MediaSessionService() {
         val observed = if (kind == "completed") listening.remove(spec.optString("id"))?.get(2) ?: 0L else playedMs
         val event = JSONObject().put("id", java.util.UUID.randomUUID().toString()).put("session_id", session).put("plan_id", spec.optString("djPlanId"))
             .put("track_id", spec.optString("id")).put("kind", kind).put("played_ms", observed.coerceAtLeast(0)).put("duration_ms", (spec.optDouble("duration",0.0)*1000).toLong().coerceAtLeast(0))
-            .put("at", java.time.Instant.now().toString())
+            .put("at", java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", java.util.Locale.ROOT).apply {
+                timeZone = java.util.TimeZone.getTimeZone("UTC")
+            }.format(java.util.Date()))
         val body = if (session.isBlank()) JSONObject().put("track", backendTrack(spec)).put("event", event) else event
         val endpoint = if (session.isBlank()) "/v1/intelligence/behavior" else "/v1/intelligence/feedback"
         feedbackWorker.execute { runCatching { request(endpoint, body) } }
@@ -856,6 +870,9 @@ class CryonPlaybackService : MediaSessionService() {
     }
 
     companion object {
+        // The WebView can survive service recreation in the same process.
+        // Keep revisions increasing across service instances as well.
+        private var stateRevision = 0L
         const val ACTION_PLAY = "ru.cryon.app.action.PLAY"
         const val ACTION_PAUSE = "ru.cryon.app.action.PAUSE"
         const val ACTION_RESUME = "ru.cryon.app.action.RESUME"

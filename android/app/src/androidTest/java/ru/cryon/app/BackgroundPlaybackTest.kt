@@ -12,6 +12,10 @@ import java.util.concurrent.TimeUnit
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Test
+import org.junit.After
+import org.junit.Before
+import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
+import androidx.test.runner.lifecycle.Stage
 import org.junit.runner.RunWith
 import org.json.JSONArray
 import org.json.JSONObject
@@ -27,6 +31,20 @@ import java.util.concurrent.atomic.AtomicInteger
 class BackgroundPlaybackTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val context = instrumentation.targetContext
+
+    @Before fun wakeScreen() {
+        instrumentation.uiAutomation.executeShellCommand("input keyevent 224").close()
+        instrumentation.uiAutomation.executeShellCommand("wm dismiss-keyguard").close()
+    }
+
+    @After fun releaseActivities() {
+        command(CryonPlaybackService.ACTION_STOP)
+        instrumentation.runOnMainSync {
+            val monitor = ActivityLifecycleMonitorRegistry.getInstance()
+            Stage.values().flatMap { monitor.getActivitiesInStage(it).toList() }.distinct().forEach { it.finish() }
+        }
+        CryonPlaybackService.uiForeground = false
+    }
 
     private fun command(action: String, configure: Intent.() -> Unit = {}) {
         instrumentation.runOnMainSync { CryonPlaybackService.command(context, action, configure) }
@@ -244,6 +262,50 @@ class BackgroundPlaybackTest {
                 command(CryonPlaybackService.ACTION_STOP)
                 instrumentation.runOnMainSync { activity?.finish() }
                 CryonPlaybackService.uiForeground = false
+            }
+        }
+    }
+
+    @Test fun returningFromScreenOffKeepsNativeQueuePosition() {
+        Fixture(8).use { fixture ->
+            var activity: PlaybackTestActivity? = null
+            try {
+                val tracks = JSONArray().apply { repeat(12) { put(fixture.track(it)) } }
+                val launch = Intent(context, PlaybackTestActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    .putExtra("testBase", fixture.base).putExtra("testQueue", tracks.toString())
+                activity = instrumentation.startActivitySync(launch) as PlaybackTestActivity
+                val foreground = activity
+                fun js(script: String): String {
+                    val latch = CountDownLatch(1)
+                    var result = ""
+                    instrumentation.runOnMainSync { foreground.webView!!.evaluateJavascript(script) { result = it; latch.countDown() } }
+                    check(latch.await(5, TimeUnit.SECONDS)) { "WebView did not respond" }
+                    return result
+                }
+                waitFor { state().optBoolean("playing") }
+                val stale = state().toString()
+                instrumentation.runOnMainSync { foreground.moveTaskToBack(true) }
+                instrumentation.uiAutomation.executeShellCommand("input keyevent 223").close()
+                Thread.sleep(11000)
+                val current = state().getString("trackId")
+                check(current != fixture.id(0)) { "Queue did not advance in background" }
+                instrumentation.uiAutomation.executeShellCommand("input keyevent 224").close()
+                instrumentation.uiAutomation.executeShellCommand("wm dismiss-keyguard").close()
+                instrumentation.runOnMainSync { context.startActivity(Intent(context, PlaybackTestActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)) }
+                waitFor { CryonPlaybackService.uiForeground }
+                // Simulate a broadcast queued before lock-screen suspension.
+                js("window.dispatchEvent(new CustomEvent('cryon:native-playback',{detail:$stale}))")
+                Thread.sleep(1000)
+                check(state().getString("trackId") == current) { "Resume skipped native tracks: ${state()}" }
+                check(js("window.testPlayer.getState().currentTrack()?.id") == JSONObject.quote(current)) { "UI restored an old queue index" }
+                val counts = JSONObject(org.json.JSONTokener(js("JSON.stringify(window.testCommands)")).nextValue() as String)
+                check(counts.getInt("play") == 1) { "Resume replayed tracks: $counts" }
+                check(state().optBoolean("playing")) { "Resume paused playback" }
+            } finally {
+                instrumentation.uiAutomation.executeShellCommand("input keyevent 224").close()
+                command(CryonPlaybackService.ACTION_STOP)
+                instrumentation.runOnMainSync { activity?.finish() }
             }
         }
     }

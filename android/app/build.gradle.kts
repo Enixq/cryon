@@ -61,7 +61,7 @@ android {
 
 dependencies {
     // Go-Р±СЌРєРµРЅРґ (gomobile bind): mobile.Start(filesDir) / mobile.Stop()
-    implementation(files("libs/cryonmobile.aar"))
+    implementation(files(providers.gradleProperty("cryonMobileAar").getOrElse("libs/cryonmobile.aar")))
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.appcompat:appcompat:1.7.0")
     implementation("androidx.webkit:webkit:1.12.1")

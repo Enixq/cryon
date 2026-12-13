@@ -1,8 +1,7 @@
-import React, { useEffect } from "react";
+import React from "react";
 import { createRoot } from "react-dom/client";
 import { useAudioEngine } from "../../frontend/src/store/audioEngine";
 import { usePlayerStore } from "../../frontend/src/store/playerStore";
-import { startDeviceSync } from "../../frontend/src/shared/lib/useDeviceSync";
 import type { Track } from "../../frontend/src/shared/types";
 
 const testWindow = window as typeof window & {
@@ -27,7 +26,6 @@ usePlayerStore.setState({ queue: testWindow.__CRYON_TEST_QUEUE__, currentIndex: 
 testWindow.testPlayer = usePlayerStore;
 function Harness() {
   useAudioEngine();
-  useEffect(startDeviceSync, []);
   const position = usePlayerStore((state) => state.progress);
   return <div>Position: {position}</div>;
 }
