@@ -14,6 +14,8 @@ export type NativePlaybackState = {
   radioSeed?: Track | null;
   playbackOnThisDevice?: boolean;
   commandId?: number;
+  /** Monotonic service state revision; rejects delayed foreground snapshots. */
+  revision?: number;
 };
 
 type NativeAndroidBridge = {
@@ -156,11 +158,13 @@ export function subscribeNativeAndroidPlayback(
     }
   };
   window.addEventListener("focus", refresh);
+  window.addEventListener("cryon:foreground", refresh);
   document.addEventListener("visibilitychange", refresh);
   refresh();
   return () => {
     window.removeEventListener(eventName, handler);
     window.removeEventListener("focus", refresh);
+    window.removeEventListener("cryon:foreground", refresh);
     document.removeEventListener("visibilitychange", refresh);
   };
 }

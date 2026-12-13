@@ -1449,6 +1449,7 @@ export async function playerSetNormalize(enabled: boolean): Promise<void> {
  * не удалось (например, mpv завершился по достижении конца трека).
  */
 export async function playerStatus(): Promise<{
+  trackId?: string;
   state: string;
   positionS: number;
   durationS: number;
@@ -1460,6 +1461,7 @@ export async function playerStatus(): Promise<{
     try {
       const status = await playbackStatusV1();
       return {
+        trackId: status.trackId,
         state: status.state,
         positionS: status.positionS,
         durationS: status.durationS,
@@ -1473,6 +1475,7 @@ export async function playerStatus(): Promise<{
   try {
     const status = await App.PlayerStatus();
     return {
+      trackId: status?.trackId,
       state: status?.state ?? "idle",
       positionS: status?.positionS ?? 0,
       durationS: status?.durationS ?? 0,

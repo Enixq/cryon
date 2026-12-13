@@ -4,7 +4,7 @@ import type { Track } from "../shared/types";
 import { useAudioEngine } from "./audioEngine";
 import { usePlayerStore } from "./playerStore";
 import { apiV1BaseUrl, resolvePlaybackFallbackV1, resolvePlaybackV1 } from "../shared/api/v1";
-import { getAudioStreamInfo, getPlaybackUrlForHtml5, playerBackendAvailable, playerPlay, playerSetEqualizer, playerSetNormalize, playerStatus, playerStop, playerResume, resolvePlayableTrack, addHistory } from "../shared/api/client";
+import { getAudioStreamInfo, getPlaybackUrlForHtml5, playerBackendAvailable, playerPlay, playerSetEqualizer, playerSetNormalize, playerSetVolume, playerStatus, playerStop, playerResume, resolvePlayableTrack, addHistory } from "../shared/api/client";
 
 vi.mock("../shared/api/v1", () => ({
   hasApiV1Runtime: vi.fn().mockReturnValue(false),
@@ -18,6 +18,7 @@ vi.mock("../shared/api/client", async (importOriginal) => ({
   playerBackendAvailable: vi.fn().mockResolvedValue(false),
   playerSetEqualizer: vi.fn().mockResolvedValue(undefined),
   playerSetNormalize: vi.fn().mockResolvedValue(undefined),
+  playerSetVolume: vi.fn().mockResolvedValue(undefined),
   resolvePlayableTrack: vi.fn().mockImplementation(async (track: Track) => track),
   addHistory: vi.fn().mockResolvedValue(undefined),
   getAudioStreamInfo: vi.fn(),
@@ -64,6 +65,7 @@ describe("Android playback fallback", () => {
     vi.mocked(playerBackendAvailable).mockResolvedValue(false);
     vi.mocked(playerSetEqualizer).mockResolvedValue(undefined);
     vi.mocked(playerSetNormalize).mockResolvedValue(undefined);
+    vi.mocked(playerSetVolume).mockResolvedValue(undefined);
     vi.mocked(resolvePlayableTrack).mockImplementation(async item => item);
     vi.mocked(addHistory).mockResolvedValue(undefined);
     vi.mocked(playerStop).mockResolvedValue(undefined);
@@ -156,6 +158,14 @@ describe("Android playback fallback", () => {
 });
 
 describe("desktop playback", () => {
+  beforeEach(() => {
+    vi.mocked(playerSetVolume).mockResolvedValue(undefined);
+    vi.mocked(playerSetEqualizer).mockResolvedValue(undefined);
+    vi.mocked(playerSetNormalize).mockResolvedValue(undefined);
+    vi.mocked(addHistory).mockResolvedValue(undefined);
+    vi.mocked(playerResume).mockResolvedValue(undefined);
+    vi.mocked(playerPlay).mockClear();
+  });
   afterEach(() => {
     vi.mocked(playerBackendAvailable).mockResolvedValue(false);
     vi.unstubAllGlobals();
@@ -165,7 +175,7 @@ describe("desktop playback", () => {
   it("plays the saved VK file returned by the resolver without requesting a VK stream", async () => {
     const saved = track("vk:web_1_2");
     const audio = document.createElement("audio");
-    vi.stubGlobal("Audio", vi.fn(() => audio));
+    vi.stubGlobal("Audio", vi.fn(function () { return audio; }));
     vi.mocked(apiV1BaseUrl).mockReturnValue("http://localhost:1234");
     vi.mocked(playerBackendAvailable).mockResolvedValue(false);
     vi.mocked(playerSetEqualizer).mockResolvedValue(undefined);
@@ -219,7 +229,7 @@ describe("desktop playback", () => {
     const first = track("youtube:first");
     const second = track("soundcloud:second");
     const audio = document.createElement("audio");
-    vi.stubGlobal("Audio", vi.fn(() => audio));
+    vi.stubGlobal("Audio", vi.fn(function () { return audio; }));
     vi.mocked(playerBackendAvailable).mockResolvedValue(true);
     vi.mocked(playerSetEqualizer).mockResolvedValue(undefined);
     vi.mocked(playerSetNormalize).mockResolvedValue(undefined);
@@ -246,6 +256,30 @@ describe("desktop playback", () => {
     await act(async () => { await new Promise((resolve) => window.setTimeout(resolve, 300)); });
     act(() => audio.dispatchEvent(new Event("error")));
     await waitFor(() => expect(playerPlay).toHaveBeenCalledWith(second.id, "https://example.test/audio", 71));
+    unmount();
+  });
+
+  it("applies the selected volume when a new mpv source starts", async () => {
+    const first = track("soundcloud:first");
+    const second = track("soundcloud:second");
+    vi.mocked(playerBackendAvailable).mockResolvedValue(true);
+    vi.mocked(resolvePlayableTrack).mockImplementation(async (item) => item);
+    vi.mocked(getAudioStreamInfo).mockResolvedValue({ url: "https://example.test/audio", format: "audio/mpeg", quality: "", duration: 180 });
+    vi.mocked(playerPlay).mockResolvedValue(undefined);
+    vi.mocked(playerStop).mockResolvedValue(undefined);
+    vi.mocked(playerSetVolume).mockClear();
+    vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+    vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => {});
+    usePlayerStore.setState({ queue: [], currentIndex: 0, isPlaying: true, volume: 31, muted: false });
+    const { unmount } = renderHook(() => useAudioEngine());
+    await act(async () => { await Promise.resolve(); });
+    act(() => usePlayerStore.getState().playTrack(first, [first]));
+    await waitFor(() => expect(playerPlay).toHaveBeenCalled());
+    expect(playerSetVolume).toHaveBeenCalledWith(31);
+
+    act(() => usePlayerStore.getState().playTrack(second, [second]));
+    await waitFor(() => expect(playerPlay).toHaveBeenCalledTimes(2));
+    expect(playerSetVolume).toHaveBeenLastCalledWith(31);
     unmount();
   });
 });
