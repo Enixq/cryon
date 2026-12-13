@@ -39,11 +39,16 @@ class BackgroundPlaybackTest {
     }
 
     @After fun releaseActivities() {
-        command(CryonPlaybackService.ACTION_STOP)
         instrumentation.runOnMainSync {
             val monitor = ActivityLifecycleMonitorRegistry.getInstance()
-            Stage.values().flatMap { monitor.getActivitiesInStage(it).toList() }.distinct().forEach { it.finish() }
+            Stage.values().flatMap { monitor.getActivitiesInStage(it).toList() }.distinct().forEach {
+                (it as? PlaybackTestActivity)?.releaseWebView()
+                it.finish()
+            }
         }
+        instrumentation.waitForIdleSync()
+        command(CryonPlaybackService.ACTION_STOP)
+        waitFor { state().optString("trackId").isBlank() && !state().optBoolean("autoPlay") }
         CryonPlaybackService.uiForeground = false
     }
 
@@ -426,6 +431,163 @@ class BackgroundPlaybackTest {
             waitFor { state().optBoolean("playing") && state().optString("trackId") == fixture.id(0) }
             command(CryonPlaybackService.ACTION_NEXT)
             waitFor { state().optBoolean("playing") && state().optString("trackId") == fixture.id(1) }
+        }
+    }
+
+    @Test fun queueTailChangeDoesNotCancelCurrentRecovery() {
+        Fixture(30).use { fixture ->
+            fixture.streamOnline = false
+            fixture.fallbackResolves = true
+            fixture.resolveDelayMs = 1800
+            start(fixture, JSONArray().put(fixture.track(0)).put(fixture.track(1)), false, awaitPlaying = false)
+            waitFor { fixture.fallbackRequests.get() > 0 }
+            fixture.streamOnline = true
+            command(CryonPlaybackService.ACTION_QUEUE) {
+                putExtra(CryonPlaybackService.EXTRA_QUEUE, JSONObject()
+                    .put("queue", JSONArray().put(fixture.track(0)).put(fixture.track(1)).put(fixture.track(2)))
+                    .put("currentIndex", 0).put("radio", false).put("serverBaseUrl", fixture.base).toString())
+            }
+            waitFor { state().optBoolean("playing") && state().optString("trackId") == fixture.id(0) }
+        }
+    }
+
+    @Test fun recreatedWebViewCanControlServiceWithFutureCommandCounter() {
+        Fixture(30).use { fixture ->
+            val activity = start(fixture, JSONArray().put(fixture.track(0)).put(fixture.track(1)), false) as PlaybackTestActivity
+            val future = (System.currentTimeMillis() + 86_400_000) * 1000
+            command(CryonPlaybackService.ACTION_PAUSE) { putExtra(CryonPlaybackService.EXTRA_COMMAND_ID, future) }
+            waitFor { !state().optBoolean("autoPlay") && state().optLong("commandId") == future }
+            instrumentation.runOnMainSync {
+                activity.loadFixture(fixture.base, state().getJSONArray("queue").toString())
+                context.startActivity(Intent(context, PlaybackTestActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
+            }
+            val ready = CountDownLatch(1)
+            waitFor {
+                instrumentation.runOnMainSync { activity.webView?.evaluateJavascript("typeof window.testPlayer === 'function'") {
+                    if (it == "true") ready.countDown()
+                } }
+                ready.count == 0L
+            }
+            Thread.sleep(500)
+            instrumentation.runOnMainSync { activity.webView!!.evaluateJavascript("window.testPlayer.getState().play()", null) }
+            waitFor { state().optBoolean("playing") && state().optLong("commandId") > future }
+        }
+    }
+
+    @Test fun queueTailChangeDoesNotCancelExplicitNextWhileResolving() {
+        Fixture(30).use { fixture ->
+            fixture.resolveDelayMs = 1800
+            start(fixture, JSONArray().put(fixture.track(0)).put(fixture.track(1)), false)
+            command(CryonPlaybackService.ACTION_NEXT)
+            command(CryonPlaybackService.ACTION_QUEUE) {
+                putExtra(CryonPlaybackService.EXTRA_QUEUE, JSONObject()
+                    .put("queue", JSONArray().put(fixture.track(0)).put(fixture.track(1)).put(fixture.track(2)))
+                    .put("currentIndex", 0).put("radio", false).put("serverBaseUrl", fixture.base).toString())
+            }
+            waitFor { state().optBoolean("playing") && state().optString("trackId") == fixture.id(1) }
+        }
+    }
+
+    @Test fun persistentMarkerAcrossProcessDeath() {
+        val phase = InstrumentationRegistry.getArguments().getString("cryonPersistencePhase")
+        org.junit.Assume.assumeTrue("Explicit isolated write/verify process-death check", phase in listOf("write", "verify"))
+        val base = mobile.Mobile.start(java.io.File(context.filesDir, "quality-process-death").absolutePath)
+        val connection = URL(base + "/api/call").openConnection() as java.net.HttpURLConnection
+        try {
+            connection.requestMethod = "POST"; connection.doOutput = true
+            connection.connectTimeout = 5000; connection.readTimeout = 10000
+            connection.setRequestProperty("Content-Type", "application/json")
+            val args = JSONArray().put("quality.phase2.marker")
+            if (phase == "write") args.put("keep-after-process-death")
+            connection.outputStream.use { it.write(JSONObject().put("method", if (phase == "write") "SetSetting" else "GetSetting").put("args", args).toString().toByteArray()) }
+            check(connection.responseCode == 200)
+            val result = JSONObject(connection.inputStream.bufferedReader().use { it.readText() })
+            check(result.optBoolean("ok")) { result.toString() }
+            if (phase == "verify") check(result.optString("result") == "keep-after-process-death") { "Committed setting lost" }
+        } finally { connection.disconnect() }
+        // Intentionally leave Go/SQLite running; the host terminates the package.
+    }
+
+    @Test fun livePublicCompressedStreamsDecodeAndSeek() {
+        org.junit.Assume.assumeTrue("Explicit live-network probe", InstrumentationRegistry.getArguments().getString("cryonLivePublicAudio") == "1")
+        Fixture(600).use { fixture ->
+            val activity = start(fixture, JSONArray().put(fixture.track(0)), false)
+            try {
+                for ((index, url) in listOf("https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3", "https://ice1.somafm.com/groovesalad-128-mp3").withIndex()) {
+                    command(CryonPlaybackService.ACTION_PLAY) {
+                        putExtra(CryonPlaybackService.EXTRA_TRACK_ID, fixture.id(0))
+                        putExtra(CryonPlaybackService.EXTRA_STREAM_URL, url)
+                        putExtra(CryonPlaybackService.EXTRA_AUTO_PLAY, true)
+                    }
+                    waitFor(45_000) { state().optBoolean("playing") && state().optLong("positionMs") > 2000 }
+                    if (index == 0) {
+                        command(CryonPlaybackService.ACTION_SEEK) { putExtra(CryonPlaybackService.EXTRA_POSITION_MS, 35000L) }
+                        waitFor(30_000) { state().optBoolean("playing") && state().optLong("positionMs") > 36000 }
+                    }
+                }
+            } finally { instrumentation.runOnMainSync { activity.finish() } }
+        }
+    }
+
+    @Test fun transientAudioFocusLossDoesNotSkipOrOverrideUserPause() {
+        Fixture(90).use { fixture ->
+            start(fixture, JSONArray().put(fixture.track(0)).put(fixture.track(1)), false)
+            val audio = context.getSystemService(android.media.AudioManager::class.java)
+            val request = android.media.AudioFocusRequest.Builder(android.media.AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+                .setAudioAttributes(android.media.AudioAttributes.Builder()
+                    .setUsage(android.media.AudioAttributes.USAGE_VOICE_COMMUNICATION)
+                    .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH).build())
+                .setOnAudioFocusChangeListener({ }, android.os.Handler(android.os.Looper.getMainLooper())).build()
+            try {
+                check(audio.requestAudioFocus(request) == android.media.AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
+                waitFor { !state().optBoolean("playing") }
+                check(state().optString("trackId") == fixture.id(0))
+                audio.abandonAudioFocusRequest(request)
+                waitFor { state().optBoolean("playing") }
+                check(audio.requestAudioFocus(request) == android.media.AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
+                waitFor { !state().optBoolean("playing") }
+                command(CryonPlaybackService.ACTION_PAUSE)
+                waitFor { !state().optBoolean("autoPlay") }
+                audio.abandonAudioFocusRequest(request)
+                Thread.sleep(1500)
+                check(!state().optBoolean("playing") && !state().optBoolean("autoPlay") && state().optString("trackId") == fixture.id(0))
+            } finally { audio.abandonAudioFocusRequest(request) }
+        }
+    }
+
+    @Test fun emulatorDozeAndPowerSaverPreserveForegroundPlayback() {
+        org.junit.Assume.assumeTrue("Explicit isolated emulator power-mode check",
+            InstrumentationRegistry.getArguments().getString("cryonEmulatorPowerProbe") == "1")
+        fun shell(command: String): String = android.os.ParcelFileDescriptor.AutoCloseInputStream(
+            instrumentation.uiAutomation.executeShellCommand(command)).bufferedReader().use { it.readText() }
+        val power = context.getSystemService(android.os.PowerManager::class.java)
+        val wasSaving = power.isPowerSaveMode
+        try {
+            Fixture(90).use { fixture ->
+                start(fixture, JSONArray().put(fixture.track(0)), false)
+                shell("dumpsys battery unplug")
+                // A fully charged emulator automatically disables battery saver.
+                shell("dumpsys battery set level 50")
+                waitFor { shell("dumpsys power").let { it.contains("mIsPowered=false") && it.contains("mBatteryLevel=50") } }
+                shell("cmd power set-mode 1")
+                waitFor { power.isPowerSaveMode }
+                shell("input keyevent 223")
+                shell("dumpsys deviceidle force-idle")
+                waitFor { power.isDeviceIdleMode }
+                val before = state().optLong("positionMs")
+                val end = SystemClock.elapsedRealtime() + 15_000
+                while (SystemClock.elapsedRealtime() < end) {
+                    check(state().optBoolean("playing") && state().optBoolean("autoPlay")) { "Power mode paused audio: ${state()}" }
+                    Thread.sleep(250)
+                }
+                check(state().optLong("positionMs") >= before + 10_000) { "Audio stopped advancing in Doze" }
+            }
+        } finally {
+            shell("dumpsys deviceidle unforce")
+            shell("cmd power set-mode ${if (wasSaving) 1 else 0}")
+            shell("dumpsys battery reset")
+            shell("input keyevent 224")
         }
     }
 

@@ -53,6 +53,9 @@ class CryonPlaybackService : MediaSessionService() {
     private val queue = mutableListOf<JSONObject>()
     private var queueIndex = 0
     private var generation = 0L
+    // Queue edits cancel prefetches, but only a new transport intent cancels an
+    // in-flight recovery/track load. Radio may append while either is pending.
+    private var transportGeneration = 0L
     private var repeat = "off"
     private var shuffle = false
     private var radioEpoch = 0L
@@ -204,6 +207,7 @@ class CryonPlaybackService : MediaSessionService() {
                         }
                         waitingAfterError = false
                         mediaItem?.mediaId?.takeIf { it.isNotEmpty() }?.let { trackId ->
+                            if (trackId != currentTrackId) { transportGeneration++; recovering = false }
                             currentTrackId = trackId
                             queue.indexOfFirst { it.optString("id") == trackId }.takeIf { it >= 0 }?.let { queueIndex = it }
                             recentIds.add(trackId)
@@ -290,6 +294,7 @@ class CryonPlaybackService : MediaSessionService() {
         when (intent?.action) {
             ACTION_PLAY -> {
                 generation++
+                transportGeneration++
                 preloadingNext = false
                 recovering = false
                 recoveryAttempts = 0
@@ -353,6 +358,7 @@ class CryonPlaybackService : MediaSessionService() {
                 syncEpoch++
                 radioEpoch++
                 generation++
+                transportGeneration++
                 preloadingNext = false
                 radioLoading = false
                 recovering = false
@@ -395,6 +401,7 @@ class CryonPlaybackService : MediaSessionService() {
         cache = null
         progressHandler.removeCallbacksAndMessages(null)
         generation++
+        transportGeneration++
         worker.shutdownNow()
         radioWorker.shutdownNow()
         syncWorker.shutdownNow()
@@ -451,6 +458,10 @@ class CryonPlaybackService : MediaSessionService() {
             radioEpoch++
             generation++
             preloadingNext = false
+            if (currentTrackId.isNotBlank() && nextQueue.none { it.optString("id") == currentTrackId }) {
+                transportGeneration++
+                recovering = false
+            }
             radioLoading = false
             queue.clear()
             queue.addAll(nextQueue)
@@ -747,16 +758,15 @@ class CryonPlaybackService : MediaSessionService() {
         // Reset the budget only after five seconds of actual playback following
         // this attempt, rather than a brief READY event on another broken URL.
         recoveryPlayedMs = 0L
-        val position = player?.currentPosition ?: 0L
-        val token = generation
+        val token = transportGeneration
         recovering = true
         worker.execute {
             val result = runCatching { resolveItem(spec, true) }
             progressHandler.post {
-                if (token != generation) return@post
+                if (token != transportGeneration) return@post
                 recovering = false
                 val p = player ?: return@post
-                result.onSuccess { item -> val shouldPlay = keepPlaying; p.setMediaItem(item, position); p.prepare(); if (shouldPlay) p.play() }
+                result.onSuccess { item -> val shouldPlay = keepPlaying; val position = p.currentPosition.coerceAtLeast(0L); p.setMediaItem(item, position); p.prepare(); if (shouldPlay) p.play() }
                     .onFailure {
                         if (radioEnabled && queueIndex + 1 < queue.size) playQueueIndex(queueIndex + 1)
                         else if (radioEnabled) {
@@ -835,18 +845,23 @@ class CryonPlaybackService : MediaSessionService() {
     private fun playQueueIndex(index: Int, autoPlay: Boolean = true, positionMs: Long = 0) {
         val spec = queue.getOrNull(index) ?: return
         generation++
+        transportGeneration++
         preloadingNext = false
         recovering = false
         recoveryTrackId = spec.optString("id")
         recoveryAttempts = 0
         keepPlaying = autoPlay
-        val token = generation
+        val token = transportGeneration
         worker.execute {
             val result = runCatching { resolveItem(spec) }
             progressHandler.post {
-                if (token != generation) return@post
+                if (token != transportGeneration) return@post
                 val p = player ?: return@post
-                result.onSuccess { item -> val shouldPlay = keepPlaying; queueIndex = index; p.setMediaItem(item, positionMs); p.prepare(); if (shouldPlay) p.play() else p.pause() }
+                result.onSuccess { item ->
+                    val resolvedIndex = queue.indexOfFirst { it.optString("id") == spec.optString("id") }
+                    if (resolvedIndex < 0) return@onSuccess
+                    val shouldPlay = keepPlaying; queueIndex = resolvedIndex; p.setMediaItem(item, positionMs); p.prepare(); if (shouldPlay) p.play() else p.pause()
+                }
                     .onFailure { publishState(STATE_ERROR, it.message) }
             }
         }
