@@ -137,3 +137,28 @@ func TestLiveMPVReportsKilledTransport(t *testing.T) {
 		t.Fatalf("replacement failed: %+v", got)
 	}
 }
+
+func TestLiveMPVRapidReplacementKeepsReadableStatus(t *testing.T) {
+	if os.Getenv("CRYON_MPV_STRESS") != "1" {
+		t.Skip("explicit rapid replacement audit")
+	}
+	path := os.Getenv("CRYON_SOAK_MUSIC")
+	if path == "" {
+		t.Fatal("provide real compressed audio")
+	}
+	config := t.TempDir()
+	if err := os.WriteFile(filepath.Join(config, "mpv.conf"), []byte("ao=null\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("MPV_HOME", config)
+	c := New(os.Getenv("CRYON_MPV_PATH"))
+	defer c.Shutdown()
+	for i := 0; i < 250; i++ {
+		if err := c.Play(fmt.Sprint(i), path); err != nil {
+			t.Fatal(err)
+		}
+		if st := c.Status(); st.State == "error" {
+			t.Fatalf("replacement %d: %+v", i, st)
+		}
+	}
+}

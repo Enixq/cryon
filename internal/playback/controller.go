@@ -347,6 +347,7 @@ func (c *Controller) Status() Status {
 		// being temporarily unavailable. Report it so the UI can recover.
 		idle, err := c.queryBoolLocked("idle-active")
 		if err != nil {
+			logging.L().Warn("не удалось прочитать состояние mpv IPC", "err", err)
 			st.State = "error"
 			st.Message = "Связь с аудиоплеером потеряна"
 			return st

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"strings"
 	"time"
@@ -28,8 +29,8 @@ func (c *Controller) sendCommandLocked(command string, args ...any) error {
 		return fmt.Errorf("отправка команды mpv не удалась: %w", err)
 	}
 
-	var response map[string]any
-	if err := json.NewDecoder(bufio.NewReader(conn)).Decode(&response); err != nil {
+	response, err := readIPCResponse(conn)
+	if err != nil {
 		return fmt.Errorf("чтение ответа mpv не удалось: %w", err)
 	}
 	if value, ok := response["error"].(string); ok && value != "success" {
@@ -55,8 +56,8 @@ func (c *Controller) queryFloatLocked(property string) (float64, error) {
 	if err := json.NewEncoder(conn).Encode(payload); err != nil {
 		return 0, err
 	}
-	var response map[string]any
-	if err := json.NewDecoder(bufio.NewReader(conn)).Decode(&response); err != nil {
+	response, err := readIPCResponse(conn)
+	if err != nil {
 		return 0, err
 	}
 	if value, ok := response["error"].(string); ok && value != "success" {
@@ -105,8 +106,8 @@ func (c *Controller) queryBoolLocked(property string) (bool, error) {
 	if err := json.NewEncoder(conn).Encode(payload); err != nil {
 		return false, err
 	}
-	var response map[string]any
-	if err := json.NewDecoder(bufio.NewReader(conn)).Decode(&response); err != nil {
+	response, err := readIPCResponse(conn)
+	if err != nil {
 		return false, err
 	}
 	if value, ok := response["error"].(string); ok && value != "success" {
@@ -116,6 +117,27 @@ func (c *Controller) queryBoolLocked(property string) (bool, error) {
 		return v, nil
 	}
 	return false, errors.New("нет логического значения в ответе mpv")
+}
+
+// Every connection sends one command, but mpv may send lifecycle events before
+// its reply. Reading just one JSON object can mistake an event for success or
+// report a healthy player as disconnected. The caller's deadline bounds this
+// loop even if the peer emits events forever.
+func readIPCResponse(reader io.Reader) (map[string]any, error) {
+	decoder := json.NewDecoder(bufio.NewReader(reader))
+	for {
+		var response map[string]any
+		if err := decoder.Decode(&response); err != nil {
+			return nil, err
+		}
+		if _, event := response["event"]; event {
+			continue
+		}
+		if _, ok := response["error"].(string); !ok {
+			return nil, errors.New("некорректный ответ mpv IPC")
+		}
+		return response, nil
+	}
 }
 
 // waitForIPC ждёт готовности IPC-сокета mpv в течение timeout.
