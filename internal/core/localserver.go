@@ -431,9 +431,9 @@ func (h *localAssetHandler) ensureStreamFile(ctx context.Context, service, track
 	// Быстрый путь: файл уже в кэше.
 	streamFileCache.Lock()
 	if hit, ok := streamFileCache.m[key]; ok && time.Since(hit.at) < streamFileTTL {
-		streamFileCache.Unlock()
 		if f, err := os.Open(hit.path); err == nil {
 			if ct := readStreamFileContentType(hit.path); ct != "" {
+				streamFileCache.Unlock()
 				return f, ct, nil
 			}
 			f.Close()
@@ -569,6 +569,17 @@ func (h *localAssetHandler) downloadStreamToFile(ctx context.Context, service, t
 			resp.Body.Close()
 			return "", 0, fmt.Errorf("источник вернул HTTP %d", resp.StatusCode)
 		}
+		if resp.StatusCode == http.StatusPartialContent {
+			first, last, _, valid := parseContentRangeTotal(resp.Header.Get("Content-Range"))
+			if !valid || first != have || (resp.ContentLength >= 0 && resp.ContentLength != last-first+1) {
+				// Appending a range from another offset silently corrupts audio.
+				// Discard the partial file and retry from the beginning instead.
+				resp.Body.Close()
+				_ = os.Remove(partPath)
+				h.backoff(ctx, attempt)
+				continue
+			}
+		}
 		if contentType == "" {
 			contentType = resp.Header.Get("Content-Type")
 		}
@@ -587,20 +598,22 @@ func (h *localAssetHandler) downloadStreamToFile(ctx context.Context, service, t
 			baseProgress = 0
 		}
 		progressOutput := &transferWriter{ctx: ctx, dst: f, done: baseProgress, total: expectedProgress}
-		written, err := h.copyWithLimit(progressOutput, resp.Body, streamFileMaxBytes)
+		remaining := streamFileMaxBytes - baseProgress
+		written, err := h.copyWithLimit(progressOutput, resp.Body, remaining)
 		closeErr := f.Close()
 		resp.Body.Close()
 		if err == nil {
 			err = closeErr
 		}
-		if written >= streamFileMaxBytes {
+		if written >= remaining {
+			_ = os.Remove(partPath)
 			return "", 0, fmt.Errorf("поток превышает допустимый размер")
 		}
 
 		// Определяем полную длину и проверяем полноту файла.
 		expected := expectedStreamLength(resp, have, shouldTruncate)
 		fi, statErr := os.Stat(partPath)
-		if err == nil && statErr == nil && (expected <= 0 || fi.Size() >= expected) {
+		if err == nil && statErr == nil && (expected <= 0 || fi.Size() == expected) {
 			// Скачивание завершено.
 			if rmErr := os.Remove(finalPath); rmErr != nil && !os.IsNotExist(rmErr) {
 				return "", 0, rmErr
@@ -613,6 +626,9 @@ func (h *localAssetHandler) downloadStreamToFile(ctx context.Context, service, t
 		}
 		if err != nil && ctx.Err() != nil {
 			break
+		}
+		if statErr == nil && expected > 0 && fi.Size() > expected {
+			_ = os.Remove(partPath)
 		}
 		// Прервано/неполно — оставим partial для докачки на следующем заходе.
 		h.backoff(ctx, attempt)
@@ -731,17 +747,17 @@ func parseContentRangeTotal(header string) (int64, int64, int64, bool) {
 		return 0, 0, 0, false
 	}
 	total, err := strconv.ParseInt(strings.TrimSpace(totalPart), 10, 64)
-	if err != nil {
+	if err != nil || total <= 0 {
 		return 0, 0, 0, false
 	}
 	first, last, found := strings.Cut(rangePart, "-")
 	if !found {
-		return 0, 0, total, true
+		return 0, 0, 0, false
 	}
 	f, err1 := strconv.ParseInt(strings.TrimSpace(first), 10, 64)
 	l, err2 := strconv.ParseInt(strings.TrimSpace(last), 10, 64)
-	if err1 != nil || err2 != nil {
-		return 0, 0, total, true
+	if err1 != nil || err2 != nil || f < 0 || l < f || l >= total {
+		return 0, 0, 0, false
 	}
 	return f, l, total, true
 }

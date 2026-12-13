@@ -1,13 +1,159 @@
 package core
 
 import (
+	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
+
+func TestStreamProxyRefetchesRemovedCacheFile(t *testing.T) {
+	t.Setenv("APPDATA", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	var calls atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		w.Header().Set("Content-Type", "audio/mpeg")
+		_, _ = w.Write([]byte("audio"))
+	}))
+	defer upstream.Close()
+	const service, id = "youtube", "removed-cache-file"
+	key := service + "\x00" + id
+	streamURLCache.Lock()
+	streamURLCache.m[key] = cachedStreamURL{url: upstream.URL, at: time.Now()}
+	streamURLCache.Unlock()
+	t.Cleanup(func() { invalidateStreamURL(service, id); cleanupStreamFile(service, id) })
+	h := &localAssetHandler{}
+	first, _, err := h.ensureStreamFile(context.Background(), service, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := first.Name()
+	first.Close()
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	var requests sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		requests.Add(1)
+		go func() {
+			defer requests.Done()
+			second, _, err := h.ensureStreamFile(context.Background(), service, id)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			second.Close()
+		}()
+	}
+	requests.Wait()
+	if calls.Load() != 2 {
+		t.Fatalf("removed cache was not refetched: calls=%d", calls.Load())
+	}
+}
+
+func TestStreamDownloadRejectsWrongResumeOffset(t *testing.T) {
+	t.Setenv("APPDATA", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	var calls atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch calls.Add(1) {
+		case 1:
+			w.Header().Set("Content-Range", "bytes 0-3/10")
+			w.WriteHeader(http.StatusPartialContent)
+			_, _ = w.Write([]byte("ABCD"))
+		case 2:
+			if r.Header.Get("Range") != "bytes=4-" {
+				t.Errorf("resume request: %q", r.Header.Get("Range"))
+			}
+			// A broken upstream returns the entire file as 206, despite the offset.
+			w.Header().Set("Content-Range", "bytes 0-9/10")
+			w.WriteHeader(http.StatusPartialContent)
+			_, _ = w.Write([]byte("ABCDEFGHIJ"))
+		default:
+			_, _ = w.Write([]byte("ABCDEFGHIJ"))
+		}
+	}))
+	defer upstream.Close()
+	const service, id = "youtube", "wrong-resume-offset"
+	key := service + "\x00" + id
+	streamURLCache.Lock()
+	streamURLCache.m[key] = cachedStreamURL{url: upstream.URL, at: time.Now()}
+	streamURLCache.Unlock()
+	t.Cleanup(func() { invalidateStreamURL(service, id); cleanupStreamFile(service, id) })
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	path, _, err := (&localAssetHandler{}).downloadStreamToFile(ctx, service, id, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Remove(path); os.Remove(contentTypeSidecar(path)) })
+	got, err := os.ReadFile(path)
+	if err != nil || string(got) != "ABCDEFGHIJ" {
+		t.Fatalf("cached corrupt audio: %q, err=%v", got, err)
+	}
+}
+
+func FuzzContentRange(f *testing.F) {
+	for _, seed := range []string{"bytes 0-9/10", "bytes 0-0/1", "bytes */10", "bytes 9-0/10", "bytes 0-999/10", "bytes 0-0/-1", "bytes 0-0/9223372036854775807"} {
+		f.Add(seed)
+	}
+	f.Fuzz(func(t *testing.T, header string) {
+		first, last, total, ok := parseContentRangeTotal(header)
+		if !ok {
+			return
+		}
+		if first < 0 || last < first || total <= last {
+			t.Fatalf("accepted invalid byte interval: %q => %d,%d/%d", header, first, last, total)
+		}
+		normalized := fmt.Sprintf("bytes %d-%d/%d", first, last, total)
+		start2, end2, size2, valid := parseContentRangeTotal(normalized)
+		if !valid || start2 != first || end2 != last || size2 != total {
+			t.Fatalf("range did not round trip: %q", header)
+		}
+	})
+}
+
+func TestStreamDownloadResumesInterruptedBody(t *testing.T) {
+	t.Setenv("APPDATA", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	var calls atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) == 1 {
+			w.Header().Set("Content-Length", "10")
+			_, _ = w.Write([]byte("ABCD")) // EOF before the promised response length.
+			return
+		}
+		if r.Header.Get("Range") != "bytes=4-" {
+			t.Errorf("resume request: %q", r.Header.Get("Range"))
+		}
+		w.Header().Set("Content-Range", "bytes 4-9/10")
+		w.WriteHeader(http.StatusPartialContent)
+		_, _ = w.Write([]byte("EFGHIJ"))
+	}))
+	defer upstream.Close()
+	const service, id = "youtube", "interrupted-stream-body"
+	key := service + "\x00" + id
+	streamURLCache.Lock()
+	streamURLCache.m[key] = cachedStreamURL{url: upstream.URL, at: time.Now()}
+	streamURLCache.Unlock()
+	t.Cleanup(func() { invalidateStreamURL(service, id) })
+	path, _, err := (&localAssetHandler{}).downloadStreamToFile(context.Background(), service, id, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Remove(path); os.Remove(contentTypeSidecar(path)) })
+	got, err := os.ReadFile(path)
+	if err != nil || string(got) != "ABCDEFGHIJ" || calls.Load() != 2 {
+		t.Fatalf("resume lost bytes: %q, calls=%d, err=%v", got, calls.Load(), err)
+	}
+}
 
 // cleanupStreamFile убирает скачанный файл и сайдкарон из кэша после теста.
 func cleanupStreamFile(service, id string) {
