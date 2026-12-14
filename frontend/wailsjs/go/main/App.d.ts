@@ -198,6 +198,8 @@ export function PlayerStop():Promise<void>;
 
 export function PreviewSpotifyLibraryExport(arg1:string):Promise<Array<domain.Track>>;
 
+export function RateRecommendation(arg1:domain.Track,arg2:number):Promise<Record<string, number>>;
+
 export function RecoFeedbackState():Promise<Record<string, number>>;
 
 export function RecommendationsAvailable():Promise<boolean>;

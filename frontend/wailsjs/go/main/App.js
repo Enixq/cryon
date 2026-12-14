@@ -374,6 +374,10 @@ export function PreviewSpotifyLibraryExport(arg1) {
   return window['go']['main']['App']['PreviewSpotifyLibraryExport'](arg1);
 }
 
+export function RateRecommendation(arg1, arg2) {
+  return window['go']['main']['App']['RateRecommendation'](arg1, arg2);
+}
+
 export function RecoFeedbackState() {
   return window['go']['main']['App']['RecoFeedbackState']();
 }

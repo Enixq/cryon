@@ -1,4 +1,5 @@
 import { pluralWithCount } from "../lib/format";
+import { MusicSourceDiagnostics } from "./MusicDiscoveryDiagnostics";
 import { useState, useEffect } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
@@ -128,6 +129,56 @@ export function IntelligencePanel({ compact = false }: { compact?: boolean }) {
           Итерация: {diagnostic.iteration ?? 1} · найдено: {diagnostic.found} · допущено к оценке:{" "}
           {diagnostic.candidates} · отбор Cryon: {diagnostic.localAdmitted ?? "—"} · отбор AI: не
           используется · в результате: {diagnostic.selected}
+          {diagnostic.requested !== undefined && (
+            <p className="mt-1">
+              Цель: {diagnostic.requested} · записей проверено на воспроизведение:{" "}
+              {diagnostic.resolutionConsidered ?? 0} · доступно: {diagnostic.resolved ?? 0}
+            </p>
+          )}
+          {!!diagnostic.seeds?.length && (
+            <details className="mt-2">
+              <summary className="cursor-pointer">Музыка, на которой основан поиск</summary>
+              {diagnostic.seeds.map((seed, index) => (
+                <p key={index}>
+                  {seed.artists.join(", ")} — {seed.title}
+                </p>
+              ))}
+              {!!diagnostic.seedArtists?.length && (
+                <p className="mt-1">Исполнители: {diagnostic.seedArtists.join(", ")}</p>
+              )}
+            </details>
+          )}
+          {!!Object.keys(diagnostic.rejections ?? {}).length && (
+            <details className="mt-2">
+              <summary className="cursor-pointer">Причины сокращения подборки</summary>
+              {Object.entries(diagnostic.rejections ?? {}).map(([reason, count]) => (
+                <p key={reason}>
+                  {(
+                    {
+                      no_personal_evidence: "Нет подтверждённого соответствия вкусу",
+                      explicit_dislike: "Явный дизлайк",
+                      explicit_artist_exclusion: "Исключённый исполнитель",
+                      insufficient_metadata_or_identity: "Недостаточно данных о записи",
+                      insufficient_score_after_penalties:
+                        "Низкая оценка после отрицательных сигналов",
+                      artist_diversity: "Ограничение повторов исполнителя",
+                      no_playable_version: "Нет воспроизводимой версии",
+                      no_matching_playback_version: "Не найдено совпадающих версий",
+                      playback_probe_deadline: "Не завершена проверка потока",
+                      resolution_reserve_limit: "Предел проверяемого резерва",
+                    } as Record<string, string>
+                  )[reason] ?? reason}
+                  : {count}
+                </p>
+              ))}
+            </details>
+          )}
+          {!!diagnostic.sources?.length && (
+            <details className="mt-2">
+              <summary className="cursor-pointer">Источники музыкального поиска</summary>
+              <MusicSourceDiagnostics rows={diagnostic.discoverySources ?? []} />
+            </details>
+          )}
           {!!diagnostic.sources?.length && (
             <details className="mt-2">
               <summary className="cursor-pointer">Источники воспроизведения</summary>
@@ -164,6 +215,11 @@ export function IntelligencePanel({ compact = false }: { compact?: boolean }) {
                       Поток проверен: {source.playable} · без проверки: {source.unchecked ?? 0} · в
                       очереди: {source.chosen} · отклонено: {source.rejected} · {source.elapsedMs}{" "}
                       мс
+                    </p>
+                    <p>
+                      Уникальных записей: {source.unique ?? 0} · Original: {source.original ?? 0} ·
+                      Clean: {source.clean ?? 0} · Censored: {source.censored ?? 0} · Radio Edit:{" "}
+                      {source.radioEdit ?? 0} · Unknown: {source.unknown ?? 0}
                     </p>
                     {Object.entries(source.reasons ?? {}).map(([reason, count]) => (
                       <p key={reason}>

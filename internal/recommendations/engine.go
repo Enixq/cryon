@@ -1,20 +1,7 @@
-// Package recommendations — движок авто-предложек поверх мульти-сервисной
-// библиотеки. Профиль вкусов строится из локальных сигналов (избранное,
-// плейлисты, история, локальная библиотека — чистый Go), а «похожесть» артистов
-// берётся из графа похожести: Last.fm (если задан ключ) либо бесключевой Deezer
-// как фолбэк. Оба графа знают артистов во всех источниках, поэтому рекомендации
-// работают cross-service без обучения собственной модели и без настройки ключей.
-//
-// Уровни (см. plan.md, п.12):
-//   - Уровень 1 — контентный фильтр: веса артистов из истории/избранного/
-//     локальной библиотеки → ранжирование кандидатов (частота, свежесть,
-//     исключение прослушанного).
-//   - Граф похожести: Last.fm приоритетен (богаче: match + теги), при отсутствии
-//     ключа или пустом ответе — бесключевой Deezer. Аудио из Deezer не берётся —
-//     только названия «артист+трек», которые затем ищутся в проигрываемых
-//     источниках (YouTube/SoundCloud/Yandex/локальные файлы).
-//   - Холодный старт: совсем пустой профиль наполняется из глобального чарта
-//     Deezer, чтобы даже свежая установка давала непустые рекомендации.
+// Package recommendations implements local taste profiles, independent bounded
+// candidate acquisition, recording identity, scoring and MMR selection. Ordinary
+// collections and optional DJ planning share local signals; no server, account
+// or model is required. Source adapters resolve real catalogue recordings.
 package recommendations
 
 import (
@@ -43,6 +30,10 @@ type SearchFunc func(ctx context.Context, query string) ([]domain.Track, error)
 
 // Engine — движок рекомендаций.
 type Engine struct {
+	discovery             *DiscoveryConfig
+	collectionMu          sync.Mutex
+	collectionSlots       chan struct{}
+	collectionDiagnostics map[CollectionKind]CollectionDiagnostic
 	djPlaybackPreferences func() identity.Preferences
 	djSources             func() []string
 	djSearch              func(context.Context, string, string) ([]domain.Track, error)
@@ -97,14 +88,14 @@ func New(st store.Store, lf *lastfm.Client, dz *deezer.Client, search SearchFunc
 // если задан ключ Last.fm ЛИБО есть бесключевой граф Deezer — то есть фактически
 // всегда, поэтому рекомендации работают без настройки.
 func (e *Engine) OnlineAvailable() bool {
-	return e != nil && (e.lastfm.Available() || (e.deezer != nil && e.deezer.Available()))
+	return e != nil && ((e.lastfm != nil && e.lastfm.Available()) || (e.deezer != nil && e.deezer.Available()))
 }
 
 // LastFMAvailable сообщает именно про ключ Last.fm (для тумблера в настройках).
 // Отделено от OnlineAvailable: движок теперь онлайн и без ключа (через Deezer),
 // но UI должен показывать, подключён ли конкретно Last.fm.
 func (e *Engine) LastFMAvailable() bool {
-	return e != nil && e.lastfm.Available()
+	return e != nil && e.lastfm != nil && e.lastfm.Available()
 }
 
 // SetLastFMKey применяет ключ Last.fm в рантайме (из настроек). Пустая строка
@@ -649,7 +640,14 @@ func (e *Engine) RadarSeeds(ctx context.Context, maxSeeds int) []string {
 const feedbackSettingKey = "reco.feedback"
 
 // feedback — явные оценки рекомендаций.
+type recordingFeedback struct {
+	Track domain.Track `json:"track"`
+	Score int          `json:"score"`
+}
 type feedback struct {
+	recordingLookup  map[string][]recordingFeedback
+	recordingCovered map[string]bool
+	Records          []recordingFeedback `json:"recordings,omitempty"`
 	// Tracks — оценка конкретного трека по ключу «исполнитель|название».
 	Tracks map[string]int `json:"tracks"`
 	// Artists — накопленная оценка исполнителя (сумма оценок его треков).
@@ -697,6 +695,7 @@ func (e *Engine) loadFeedback(ctx context.Context) feedback {
 	if parsed.Names == nil {
 		parsed.Names = map[string]string{}
 	}
+	parsed.prepareRecordingLookup()
 	return parsed
 }
 
@@ -706,57 +705,106 @@ func (e *Engine) loadFeedback(ctx context.Context) feedback {
 //
 // Оценка трека также влияет на вес исполнителя в профиле вкусов.
 func (e *Engine) SetFeedback(ctx context.Context, artist, title string, score int) (map[string]int, error) {
+	return e.SetTrackFeedback(ctx, domain.Track{Title: title, Artists: []string{artist}}, score)
+}
+func (e *Engine) SetTrackFeedback(ctx context.Context, t domain.Track, score int) (map[string]int, error) {
 	if e == nil || e.store == nil {
 		return map[string]int{}, nil
 	}
 	e.feedbackMu.Lock()
 	defer e.feedbackMu.Unlock()
-	tKey := feedbackTrackKey(artist, title)
-	if tKey == "|" {
-		return e.FeedbackState(ctx)
+	if atomic, ok := e.store.(store.AtomicSettingStore); ok {
+		var state map[string]int
+		err := atomic.SettingUpdate(ctx, feedbackSettingKey, func(raw string) (string, error) {
+			next, scores, err := UpdateFeedbackJSON(raw, t, score)
+			state = scores
+			return next, err
+		})
+		return state, err
 	}
-	if score > 1 {
-		score = 1
+	raw, _, err := e.store.SettingGet(ctx, feedbackSettingKey)
+	if err != nil {
+		return nil, err
 	}
-	if score < -1 {
-		score = -1
+	next, state, err := UpdateFeedbackJSON(raw, t, score)
+	if err != nil {
+		return nil, err
 	}
+	if err = e.store.SettingSet(ctx, feedbackSettingKey, next); err != nil {
+		return nil, err
+	}
+	return state, nil
+}
 
-	fb := e.loadFeedback(ctx)
-	prev := fb.Tracks[tKey]
-	if prev == score {
-		return fb.Tracks, nil
-	}
-	if score == 0 {
-		delete(fb.Tracks, tKey)
-	} else {
-		fb.Tracks[tKey] = score
-	}
-	// Вес исполнителя двигаем на разницу — повторный клик по той же кнопке не
-	// накапливает оценку, а смена «нравится» на «не нравится» сдвигает сразу на
-	// два шага.
-	if aKey := feedbackArtistKey(artist); aKey != "" {
-		fb.Artists[aKey] += score - prev
-		if fb.Artists[aKey] == 0 {
-			delete(fb.Artists, aKey)
-			delete(fb.Names, aKey)
-		} else {
-			if fb.Names == nil {
-				fb.Names = map[string]string{}
-			}
-			fb.Names[aKey] = strings.TrimSpace(artist)
+// UpdateFeedbackJSON is also used inside the favorite/journal transaction.
+// A malformed persisted rating is an error, never a request to erase ratings.
+func UpdateFeedbackJSON(raw string, t domain.Track, score int) (string, map[string]int, error) {
+	fb := feedback{Tracks: map[string]int{}, Artists: map[string]int{}, Names: map[string]string{}}
+	if raw != "" {
+		if err := json.Unmarshal([]byte(raw), &fb); err != nil {
+			return "", nil, fmt.Errorf("повреждены оценки: %w", err)
 		}
 	}
-	fb.Rev++
-
+	if fb.Tracks == nil {
+		fb.Tracks = map[string]int{}
+	}
+	if fb.Artists == nil {
+		fb.Artists = map[string]int{}
+	}
+	if fb.Names == nil {
+		fb.Names = map[string]string{}
+	}
+	score = max(-1, min(1, score))
+	artist := firstTrackArtist(t)
+	key := trackKey(t)
+	if key == "|" {
+		return raw, fb.Tracks, nil
+	}
+	prev := 0
+	match := -1
+	covered := false
+	if t.Title == "*" {
+		prev = fb.Tracks[key]
+	} else {
+		for i, r := range fb.Records {
+			if trackKey(r.Track) == key {
+				covered = true
+			}
+			if identity.Equivalent(r.Track, t) {
+				match = i
+				prev = r.Score
+				break
+			}
+		}
+		if match < 0 && !covered {
+			prev = fb.Tracks[key]
+		}
+		if match >= 0 {
+			delete(fb.Tracks, trackKey(fb.Records[match].Track))
+			fb.Records = append(fb.Records[:match], fb.Records[match+1:]...)
+		}
+		if score != 0 {
+			fb.Records = append(fb.Records, recordingFeedback{t, score})
+		}
+	}
+	if score != 0 {
+		fb.Tracks[key] = score
+	} else {
+		delete(fb.Tracks, key)
+	}
+	if ak := feedbackArtistKey(artist); ak != "" {
+		fb.Artists[ak] += score - prev
+		fb.Names[ak] = artist
+		if fb.Artists[ak] == 0 {
+			delete(fb.Artists, ak)
+			delete(fb.Names, ak)
+		}
+	}
+	if score != prev {
+		fb.Rev++
+	}
 	data, err := json.Marshal(fb)
-	if err != nil {
-		return fb.Tracks, err
-	}
-	if err := e.store.SettingSet(ctx, feedbackSettingKey, string(data)); err != nil {
-		return fb.Tracks, err
-	}
-	return fb.Tracks, nil
+	return string(data), fb.Tracks, err
 }
 
 // FeedbackState отдаёт оценки по трекам для подсветки кнопок в UI.
@@ -779,30 +827,6 @@ const recoTTL = 3 * time.Hour
 // число небольшим: иначе внешние API отвечают 429.
 const searchConcurrency = 4
 
-// profileSignature — стабильный отпечаток вкусов для ключа кэша подборки.
-// Веса артистов меняются после каждого прослушивания, поэтому берём только
-// порядок топовых имён: он меняется заметно реже, но реагирует на смену вкуса.
-func profileSignature(seeds []artistWeight) string {
-	names := make([]string, 0, len(seeds))
-	for _, s := range seeds {
-		names = append(names, strings.ToLower(strings.TrimSpace(s.name)))
-	}
-	return strings.Join(names, ",")
-}
-
-// recoCacheKey учитывает всё, что меняет выдачу: профиль, лимит, доступность
-// онлайн-режима и версию оценок пользователя. Смена любого из них даёт новый
-// ключ, поэтому отдельная инвалидация кэша не нужна. Версия v3 — с полным
-// исключением YouTube Music из кандидатов (записи v2 могли содержать YT-треки).
-func (e *Engine) recoCacheKey(t taste, seeds []artistWeight, limit int) string {
-	mode := "offline"
-	if e.lastfm.Available() {
-		mode = "online"
-	}
-	return "reco:v5:ad" + strconv.Itoa(int(e.Adventure(context.Background())*100)) + ":" + mode + ":fb" + strconv.Itoa(t.feedbackRev) +
-		":n" + strconv.Itoa(limit) + ":" + profileSignature(seeds)
-}
-
 // Recommendations возвращает до limit рекомендованных треков: похожие артисты
 // (Last.fm) к любимым, найденные в реальных источниках, с исключением уже
 // прослушанного. При отсутствии ключа Last.fm — оффлайн-фолбэк по своим
@@ -813,103 +837,8 @@ func (e *Engine) Recommendations(ctx context.Context, limit int) ([]domain.Track
 	if limit <= 0 {
 		limit = 20
 	}
-	profile := e.buildTaste(ctx)
-	if len(profile.artists) == 0 {
-		// Совсем новый профиль: ни локальной библиотеки, ни избранного, ни
-		// истории. Вместо пустой выдачи — «якорь» из глобального чарта Deezer
-		// (бесключево), прогнанный через обычный поиск в проигрываемых
-		// источниках. Если графа Deezer нет — только тогда пусто, как раньше.
-		return e.chartFallbackRecommendations(ctx, profile, limit), nil
-	}
-
-	// Берём топ любимых артистов как «затравку».
-	seeds := profile.artists
-	if len(seeds) > 5 {
-		seeds = seeds[:5]
-	}
-
-	cacheKey := e.recoCacheKey(profile, seeds, limit)
-	if e.store != nil {
-		if raw, ok, _ := e.store.RecoCacheGet(ctx, cacheKey); ok {
-			var cached []domain.Track
-			if json.Unmarshal([]byte(raw), &cached) == nil && len(cached) > 0 {
-				filtered := filterUnseen(cached, profile)
-				if len(filtered) >= limit {
-					return diversifyTracks(filtered, profile.recentArtists, limit, artistCap), nil
-				}
-			}
-		}
-	}
-
-	var tracks []domain.Track
-	if e.OnlineAvailable() {
-		tracks = e.onlineRecommendations(ctx, profile, seeds, limit)
-		if len(tracks) == 0 {
-			logging.L().Debug("recommendations: онлайн-движок пуст, откат в оффлайн")
-		}
-	}
-	if len(tracks) < limit {
-		tracks = append(tracks, e.offlineRecommendations(ctx, profile, seeds, limit)...)
-	}
-
-	if len(tracks) == 0 {
-		tracks = e.staleTracks(ctx, cacheKey)
-	}
-	tracks = diversifyTracks(adventureOrder(filterRecommended(tracks, profile), profile, e.Adventure(ctx)), profile.recentArtists, limit, artistCap)
-	if len(tracks) > 0 && e.store != nil {
-		if data, err := json.Marshal(tracks); err == nil {
-			_ = e.store.RecoCacheSet(ctx, cacheKey, string(data), recoTTL)
-		}
-	}
-	return tracks, nil
-}
-
-// chartFallbackRecommendations — выдача для совсем пустого профиля (холодный
-// старт без единого сигнала: ни библиотеки, ни избранного, ни истории). Берёт
-// глобальный чарт Deezer как кандидатов и ищет их в реальных проигрываемых
-// источниках тем же конвейером resolveCandidates (дедуп, кап по артистам, выбор
-// привычного источника). Если графа Deezer нет — пусто, как было раньше.
-// Кэшируется отдельным ключом на recoTTL: чарт меняется редко, а сборка — это
-// десятки поисков.
-func (e *Engine) chartFallbackRecommendations(ctx context.Context, t taste, limit int) []domain.Track {
-	if limit <= 0 {
-		limit = 20
-	}
-	if e.deezer == nil || !e.deezer.Available() {
-		return []domain.Track{}
-	}
-	cacheKey := "reco:chart:v2:fb" + strconv.Itoa(t.feedbackRev) + ":n" + strconv.Itoa(limit)
-	if e.store != nil {
-		if raw, ok, _ := e.store.RecoCacheGet(ctx, cacheKey); ok {
-			var cached []domain.Track
-			if json.Unmarshal([]byte(raw), &cached) == nil && len(cached) > 0 {
-				filtered := filterUnseen(cached, t)
-				if len(filtered) > 0 {
-					return diversifyTracks(filtered, t.recentArtists, limit, artistCap)
-				}
-			}
-		}
-	}
-	// Берём чарт с запасом: часть отсеется дедупом и непроигрываемостью.
-	chart, err := e.deezer.ChartTracks(ctx, limit*3)
-	if err != nil {
-		logging.L().Debug("recommendations: chart fallback не удался", "err", err)
-		return []domain.Track{}
-	}
-	if len(chart) == 0 {
-		return []domain.Track{}
-	}
-	cands := make([]scoredCand, 0, len(chart))
-	for _, tr := range chart {
-		cands = append(cands, scoredCand{artist: tr.Artist, title: tr.Title, score: tr.Match})
-	}
-	tracks := e.resolveCandidates(ctx, cands, t, limit)
-	if len(tracks) > 0 && e.store != nil {
-		if data, mErr := json.Marshal(tracks); mErr == nil {
-			_ = e.store.RecoCacheSet(ctx, cacheKey, string(data), recoTTL)
-		}
-	}
-	return tracks
+	result, err := e.Generate(ctx, CollectionPersonal, limit)
+	return result.Tracks, err
 }
 
 // RelatedTracks возвращает до limit треков, похожих на конкретный seed —
@@ -1447,75 +1376,11 @@ func filterRecommended(in []domain.Track, profile taste) []domain.Track {
 	return out
 }
 
-func filterUnseen(in []domain.Track, profile taste) []domain.Track {
-	out := make([]domain.Track, 0, len(in))
-	for _, track := range filterRecommended(in, profile) {
-		if !profile.seen[trackKey(track)] {
-			out = append(out, track)
-		}
-	}
-	return out
-}
-
-// artistKey — нормализованный первый исполнитель трека для группировки.
 func artistKey(t domain.Track) string {
 	if len(t.Artists) == 0 {
 		return ""
 	}
 	return strings.ToLower(strings.TrimSpace(t.Artists[0]))
-}
-
-// offlineRecommendations: без Last.fm ищем ещё треки любимых артистов в
-// источниках (чистый локальный сигнал, один сетевой запрос на артиста).
-func (e *Engine) offlineRecommendations(ctx context.Context, t taste, seeds []artistWeight, limit int) []domain.Track {
-	if len(seeds) == 0 {
-		return []domain.Track{}
-	}
-	seen := t.seen
-	// Без Last.fm единственный сигнал — сами любимые артисты, поэтому кап на
-	// артиста здесь выше: иначе от 2-3 seed'ов не набрать limit треков.
-	perArtist := artistCap
-	// Запросы по затравкам независимы — выполняем их сразу все (их не больше 5).
-	// Разбор идёт в порядке затравок, поэтому выдача остаётся стабильной.
-	foundBySeed := make([][]domain.Track, len(seeds))
-	var wg sync.WaitGroup
-	for i, seed := range seeds {
-		wg.Add(1)
-		go func(i int, name string) {
-			defer wg.Done()
-			found, err := e.search(ctx, name)
-			if err != nil {
-				return
-			}
-			foundBySeed[i] = found
-		}(i, seed.name)
-	}
-	wg.Wait()
-
-	out := make([]domain.Track, 0, limit)
-	usedKeys := map[string]bool{}
-	for _, found := range foundBySeed {
-		if len(out) >= limit {
-			break
-		}
-		taken := 0
-		for _, tr := range e.orderCandidatesFor(found, t.sources) {
-			if len(out) >= limit || taken >= perArtist {
-				break
-			}
-			if t.blockedArtists[artistKey(tr)] {
-				continue
-			}
-			key := trackKey(tr)
-			if seen[key] || usedKeys[key] {
-				continue
-			}
-			usedKeys[key] = true
-			out = append(out, tr)
-			taken++
-		}
-	}
-	return diversifyTracks(out, t.recentArtists, limit, artistCap)
 }
 
 // similarArtistsCached — похожие артисты с кэшем в SQLite (TTL сутки). Сначала
@@ -1563,7 +1428,7 @@ func (e *Engine) similarArtistsCached(ctx context.Context, artist string, limit 
 		}
 	}
 	if len(res) == 0 && errored {
-		if raw, ok := store.PeekCache(context.WithoutCancel(ctx), e.store, key); ok {
+		if raw, ok := store.PeekCache(ctx, e.store, key); ok {
 			var cached []lastfm.Artist
 			if json.Unmarshal([]byte(raw), &cached) == nil {
 				return cached
@@ -1614,7 +1479,7 @@ func (e *Engine) topTracksCached(ctx context.Context, artist string, limit int) 
 		}
 	}
 	if len(res) == 0 && errored {
-		if raw, ok := store.PeekCache(context.WithoutCancel(ctx), e.store, key); ok {
+		if raw, ok := store.PeekCache(ctx, e.store, key); ok {
 			var cached []lastfm.Track
 			if json.Unmarshal([]byte(raw), &cached) == nil {
 				return cached
@@ -1657,96 +1522,14 @@ const (
 	MixWeekly MixKind = "weekly"
 )
 
-// AutoMix возвращает авто-подборку заданного типа. Подборка детерминирована в
-// пределах периода (день/неделя): один и тот же набор в течение суток/недели,
-// затем обновляется сам. Порядок перемешивается псевдослучайно от seed'а
-// периода, чтобы подборка не выглядела как обычный список рекомендаций.
+// AutoMix delegates to the shared collection pipeline. Daily editions remain
+// stable; weekly discoveries respond to feedback and recent exposure.
 func (e *Engine) AutoMix(ctx context.Context, kind MixKind, limit int) ([]domain.Track, error) {
 	if limit <= 0 {
 		limit = 20
 	}
-	seed := periodSeed(kind)
-	if kind == MixDaily {
-		return e.dailyMix(ctx, limit)
-	}
-
-	// «Открытия недели»: сначала пробуем настоящий 2-хоповый обход графа похожих
-	// артистов (задача 40) — он достаёт незнакомое, куда прямой similar к любимым
-	// не дотягивается. Если обход недоступен (нет ключа Last.fm) или пуст —
-	// откатываемся на менее знакомый срез обычных рекомендаций (прежнее
-	// поведение), чтобы секция не осталась пустой.
-	if kind == MixWeekly {
-		if disco := e.discoveryMix(ctx, limit*2); len(disco) > 0 {
-			shuffled := deterministicShuffle(disco, seed)
-			return diversifyTracks(shuffled, e.buildTaste(ctx).recentArtists, limit, artistCap), nil
-		}
-	}
-
-	// Пул кандидатов берём с запасом, затем детерминированно отбираем limit.
-	pool, err := e.Recommendations(ctx, limit*3)
-	if err != nil {
-		return nil, err
-	}
-	if len(pool) == 0 {
-		return []domain.Track{}, nil
-	}
-
-	// «Открытия недели» (фолбэк) отдают приоритет менее знакомым артистам: те,
-	// кого нет в топе профиля вкусов, идут первыми.
-	if kind == MixWeekly {
-		profile := e.buildTaste(ctx).artists
-		top := make(map[string]bool, len(profile))
-		topN := profile
-		if len(topN) > 8 {
-			topN = topN[:8]
-		}
-		for _, w := range topN {
-			top[strings.ToLower(w.name)] = true
-		}
-		sort.SliceStable(pool, func(i, j int) bool {
-			return !isFamiliar(pool[i], top) && isFamiliar(pool[j], top)
-		})
-	}
-
-	shuffled := deterministicShuffle(pool, seed)
-	return diversifyTracks(shuffled, e.buildTaste(ctx).recentArtists, limit, artistCap), nil
-}
-
-// isFamiliar — есть ли первый артист трека в множестве топ-артистов профиля.
-func isFamiliar(t domain.Track, top map[string]bool) bool {
-	if len(t.Artists) == 0 {
-		return false
-	}
-	return top[strings.ToLower(strings.TrimSpace(t.Artists[0]))]
-}
-
-// periodSeed возвращает стабильный в пределах периода seed: номер дня для
-// дневного микса и номер недели (ISO) для недельного.
-func periodSeed(kind MixKind) int64 {
-	now := time.Now()
-	if kind == MixWeekly {
-		year, week := now.ISOWeek()
-		return int64(year)*100 + int64(week)
-	}
-	return int64(now.Year())*1000 + int64(now.YearDay())
-}
-
-// deterministicShuffle перемешивает копию среза детерминированно от seed'а
-// (LCG + Fisher–Yates). Один seed → один порядок.
-func deterministicShuffle(in []domain.Track, seed int64) []domain.Track {
-	out := make([]domain.Track, len(in))
-	copy(out, in)
-	// Числовой генератор (константы из Numerical Recipes LCG).
-	state := uint64(seed)*2862933555777941757 + 3037000493
-	next := func(n int) int {
-		state = state*6364136223846793005 + 1442695040888963407
-		return int((state >> 33) % uint64(n))
-	}
-	for i := len(out) - 1; i > 0; i-- {
-		j := next(i + 1)
-		out[i], out[j] = out[j], out[i]
-	}
-	return out
+	result, err := e.Generate(ctx, CollectionKind(kind), limit)
+	return result.Tracks, err
 }
 
 // trackKey — ключ дедупликации трека между источниками: по названию+артисту
@@ -1764,14 +1547,16 @@ func (e *Engine) finalizeRelatedResult(ctx context.Context, seed domain.Track, l
 	if len(result) == 0 {
 		result = e.staleTracks(ctx, key)
 	}
-	blocked := e.buildTaste(context.WithoutCancel(ctx))
+	persistCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+	defer stop()
+	blocked := e.CollectionProfile(ctx, time.Now())
 	seen := map[string]bool{trackKey(seed): true}
 	for _, t := range exclude {
 		seen[trackKey(t)] = true
 	}
 	filtered := []domain.Track{}
 	for _, t := range result {
-		if !seen[trackKey(t)] && !blocked.blockedTracks[trackKey(t)] && !trackArtistBlocked(t, blocked.blockedArtists) {
+		if !seen[trackKey(t)] && !blocked.recordingBlocked(t) && !trackArtistBlocked(t, blocked.blockedArtists) {
 			seen[trackKey(t)] = true
 			filtered = append(filtered, t)
 		}
@@ -1779,9 +1564,9 @@ func (e *Engine) finalizeRelatedResult(ctx context.Context, seed domain.Track, l
 	// Cache the whole resolved pool, rather than shrinking it after every refill.
 	if len(filtered) > 0 && e.store != nil && !filtered[0].FromCache {
 		raw, _ := json.Marshal(filtered)
-		_ = e.store.RecoCacheSet(context.WithoutCancel(ctx), key, string(raw), recoTTL)
+		_ = e.store.RecoCacheSet(persistCtx, key, string(raw), recoTTL)
 	}
-	result = e.Rotate(context.WithoutCancel(ctx), filtered, limit)
-	result = e.Explain(context.WithoutCancel(ctx), result)
+	result = e.Rotate(persistCtx, filtered, limit)
+	result = e.Explain(persistCtx, result)
 	return result
 }

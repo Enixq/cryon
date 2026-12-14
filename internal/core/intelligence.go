@@ -198,6 +198,9 @@ func (a *App) djRadio(ctx context.Context, req djRadioRequest) (djRadioResult, e
 	if a.reco == nil {
 		return result, nil
 	}
+	if req.Limit <= 0 {
+		req.Limit = 20
+	}
 	req.Limit = max(1, min(req.Limit, 40))
 	if req.Mode == "" {
 		req.Mode = intelligence.RadioTrack
@@ -286,11 +289,11 @@ func (a *App) djRadio(ctx context.Context, req djRadioRequest) (djRadioResult, e
 }
 func djTrackID(t domain.Track) string { return string(t.Service) + ":" + t.ID }
 func djSummary(t domain.Track) intelligence.TrackSummary {
-	tags := []string{}
+	tags := append([]string{}, t.Tags...)
 	if t.Genre != "" {
 		tags = append(tags, t.Genre)
 	}
-	return intelligence.TrackSummary{ID: djTrackID(t), Title: t.Title, Artists: t.Artists, Tags: tags, DurationMS: t.DurationMs}
+	return intelligence.TrackSummary{ISRC: t.ISRC, ID: djTrackID(t), Title: t.Title, Artists: t.Artists, Album: t.Album, Tags: tags, DurationMS: t.DurationMs}
 }
 
 func (a *App) prepareDJ(cfg DJConfig, session intelligence.SessionProfile, taste intelligence.TasteProfile, req djRadioRequest, issued []domain.Track) {
@@ -298,6 +301,9 @@ func (a *App) prepareDJ(cfg DJConfig, session intelligence.SessionProfile, taste
 		return
 	}
 	a.dj.Lock()
+	if req.Limit <= 0 {
+		req.Limit = 20
+	}
 	req.Limit = max(1, min(req.Limit, 40))
 	currentConfig := a.djConfig(context.Background())
 	if currentConfig.Revision != cfg.Revision || (!req.Collection && !currentConfig.Enabled) {
@@ -458,6 +464,7 @@ func (a *App) prepareDJ(cfg DJConfig, session intelligence.SessionProfile, taste
 		output := a.coordinateDJ(ctx, cfg, input, req, issued, director, &diagnostic)
 		ordered, candidates, plan, ranked, selection := output.tracks, output.candidates, output.plan, output.ranked, output.selection
 		ordered, candidates = a.resolveDJVersions(ctx, ordered, candidates, &diagnostic)
+		diagnostic.Resolved = len(ordered)
 		for i := range ordered {
 			ordered[i].DJSessionID = session.ID
 			ordered[i].DJPlanID = selection.PoolID
@@ -479,9 +486,18 @@ func (a *App) prepareDJ(cfg DJConfig, session intelligence.SessionProfile, taste
 		}
 		// Feedback can advance while the model works. Keep the valid snapshot,
 		// then apply current blocks and played/excluded IDs when consuming it.
-		ordered = a.reco.FinalizeDJ(ctx, ordered, nil, 40)
+		ordered = a.reco.FinalizeDJ(ctx, ordered, nil, req.Limit)
 		if len(ordered) == 0 {
 			return
+		}
+		diagnostic.Selected = len(ordered)
+		for i := range diagnostic.Sources {
+			diagnostic.Sources[i].Chosen = 0
+			for _, t := range ordered {
+				if t.Service == diagnostic.Sources[i].Source {
+					diagnostic.Sources[i].Chosen++
+				}
+			}
 		}
 		diagnostic.Error = ""
 		diagnostic.Stage = "saving"
@@ -607,14 +623,23 @@ func (a *App) handleIntelligence(w http.ResponseWriter, r *http.Request) {
 			writeAPIError(w, 503, "хранилище недоступно")
 			return
 		}
-		added, err := repo.RecordDJFeedback(r.Context(), e)
+		var err error
+		if atomic, ok := a.store.(intelligence.BehaviorSessionRepository); ok && behaviorReactionKind(e.Kind) {
+			a.dj.Lock()
+			_, err = atomic.RecordDJFeedbackWithBehavior(r.Context(), e, func(raw string, t intelligence.TrackSummary) (string, error) {
+				return appendReactionJSON(raw, djReaction{e, t})
+			})
+			a.dj.Unlock()
+		} else {
+			_, err = repo.RecordDJFeedback(r.Context(), e)
+			if err == nil && behaviorReactionKind(e.Kind) {
+				err = a.saveDJReaction(r.Context(), e, repo)
+			}
+		}
 		if err != nil {
-			writeAPIError(w, 400, "событие не принято")
+			writeAPIAppError(w, err)
 			return
 		}
-		if added {
-			a.saveDJReaction(r.Context(), e, repo)
-		} // No paid call per reaction.
 
 		writeAPIJSON(w, 200, map[string]bool{"ok": true})
 	case "end":

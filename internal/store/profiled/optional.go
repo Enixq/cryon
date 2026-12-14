@@ -72,3 +72,9 @@ func (s *Store) AcquireJobWorker(ctx context.Context) (func(), bool, error) {
 	defer s.mu.RUnlock()
 	return s.current.(*sqlite.Store).AcquireJobWorker(ctx)
 }
+
+func (s *Store) RecordDJFeedbackWithBehavior(ctx context.Context, event intelligence.FeedbackEvent, update func(string, intelligence.TrackSummary) (string, error)) (bool, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.current.(*sqlite.Store).RecordDJFeedbackWithBehavior(ctx, event, update)
+}

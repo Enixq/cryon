@@ -7,7 +7,7 @@ import (
 	"context"
 )
 
-func (a *App) mergeDJPool(ctx context.Context, pool, exclude []domain.Track, provenance map[string][]intelligence.Channel, origins map[string][]intelligence.CandidateOrigin) ([]domain.Track, map[string][]intelligence.Channel, map[string][]intelligence.CandidateOrigin) {
+func (a *App) mergeDJPool(ctx context.Context, pool, exclude []domain.Track, provenance map[string][]intelligence.Channel, origins map[string][]intelligence.CandidateOrigin, budgets ...int) ([]domain.Track, map[string][]intelligence.Channel, map[string][]intelligence.CandidateOrigin) {
 	for _, g := range identity.GroupTracks(pool) {
 		channels := []intelligence.Channel{}
 		sources := []intelligence.CandidateOrigin{}
@@ -26,5 +26,9 @@ func (a *App) mergeDJPool(ctx context.Context, pool, exclude []domain.Track, pro
 			origins[djTrackID(c.Track)] = sources
 		}
 	}
-	return a.reco.PrepareDJPool(ctx, pool, exclude, 80), provenance, origins
+	limit := max(80, len(pool))
+	if len(budgets) > 0 {
+		limit = budgets[0]
+	}
+	return a.reco.PrepareDJPool(ctx, pool, exclude, limit), provenance, origins
 }

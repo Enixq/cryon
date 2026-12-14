@@ -15,9 +15,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   recoFeedbackKey,
   recoFeedbackState,
+  rateRecommendation,
   setRecoFeedback,
-  addFavorite,
-  removeFavorite,
   type RecoFeedbackMap,
 } from "../api/client";
 import { notify } from "../../store/notificationStore";
@@ -75,8 +74,7 @@ export function useRecoFeedback(): RecoFeedback {
 
   const mutation = useMutation({
     mutationFn: ({
-      artist,
-      title,
+      track,
       score,
     }: {
       artist: string;
@@ -84,7 +82,7 @@ export function useRecoFeedback(): RecoFeedback {
       score: number;
       track: Track;
       wasLiked: boolean;
-    }) => setRecoFeedback(artist, title, score),
+    }) => rateRecommendation(track, score),
     // Оптимистично обновляем карту: кнопка должна закрашиваться сразу, а не
     // после ответа backend (оценка идёт в SQLite, это заметная задержка).
     onMutate: ({ artist, title, score }) => {
@@ -104,27 +102,11 @@ export function useRecoFeedback(): RecoFeedback {
         message: "Попробуйте ещё раз.",
       });
     },
-    onSuccess: (map, { track, score, wasLiked }) => {
+    onSuccess: (map, { track, score }) => {
       queryClient.setQueryData(recoFeedbackQueryKey, map);
       purgeBlockedQueue(map);
-      if (score !== 0) reportDJEvent(track, score === 1 ? "like" : "dislike");
-      if (score === 1 && !wasLiked) {
-        void addFavorite(track).catch(() =>
-          notify({
-            kind: "error",
-            title: "Не удалось добавить в избранное",
-            message: `${track.artist} — ${track.title}`,
-          }),
-        );
-      } else if (score !== 1 && wasLiked) {
-        void removeFavorite(track.id).catch(() =>
-          notify({
-            kind: "error",
-            title: "Не удалось убрать из избранного",
-            message: `${track.artist} — ${track.title}`,
-          }),
-        );
-      }
+      reportDJEvent(track, score === 0 ? "unlike" : score === 1 ? "like" : "dislike");
+      queryClient.invalidateQueries({ queryKey: ["favorites"] });
       // Подборки помечаем устаревшими, но НЕ перезапрашиваем сразу: пересборка
       // на backend — это десятки поисков по всем источникам, а пользователь
       // обычно оценивает несколько карточек подряд. Новая версия оценок входит

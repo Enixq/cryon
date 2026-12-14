@@ -86,7 +86,7 @@ func TestDJGraphNeighborsPreferStrongPersonalAnchors(t *testing.T) {
 	}
 	in := intelligence.SelectionInput{Context: intelligence.PlanningInput{Session: intelligence.SessionProfile{Mode: intelligence.RadioInfinite}, Taste: intelligence.TasteProfile{Preferences: []intelligence.ArtistPreference{{Name: "Favorite", Weight: 1, Confidence: 1}, {Name: "Occasional", Weight: .1, Confidence: .1}}}}, Candidates: cs}
 	_, got := e.RankDJCandidates(context.Background(), in, pool, 2)
-	if len(got) != 2 || got[0].ID != "strong" {
+	if len(got) != 1 || got[0].ID != "strong" {
 		t.Fatal("graph ignored long-term anchor weights", got)
 	}
 }

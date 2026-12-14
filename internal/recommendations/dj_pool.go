@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"sync"
+	"time"
 
 	"Cryon2/internal/domain"
 	"Cryon2/internal/identity"
@@ -27,15 +28,27 @@ func (e *Engine) PrepareDJPool(ctx context.Context, tracks, exclude []domain.Tra
 		excluded[trackKey(t)] = true
 	}
 	out := []domain.Track{}
-	for _, group := range identity.GroupTracks(e.Allowed(ctx, tracks)) {
+	for _, group := range musicalGroups(e.Allowed(ctx, tracks)) {
 		prefs := identity.Preferences{}
 		if e.djPlaybackPreferences != nil {
 			prefs = e.djPlaybackPreferences()
 		}
+		if e.discovery != nil {
+			prefs.DisabledSources = nil
+			for i := range group.Candidates {
+				group.Candidates[i].Availability = true
+			}
+		}
 		for _, c := range identity.RankCandidates(group.Candidates, prefs) {
 			t := c.Track
-			if excluded[trackKey(t)] || (t.PlayableKind != "" && t.PlayableKind != domain.PlayableStream) {
+			if excluded[trackKey(t)] || (e.discovery == nil && t.PlayableKind != "" && t.PlayableKind != domain.PlayableStream) {
 				continue
+			}
+			if e.discovery != nil {
+				t, _ = recordingReleaseMetadata(t, group.Candidates)
+				for _, pc := range group.Candidates {
+					t.DiscoverySources = appendUnique(t.DiscoverySources, pc.Track.DiscoverySources...)
+				}
 			}
 			out = append(out, t)
 			break
@@ -68,8 +81,8 @@ func (e *Engine) resolveDJMetadata(ctx context.Context, metadata []scoredCand, l
 	if e.search == nil {
 		return nil
 	}
-	if len(metadata) > 40 {
-		metadata = metadata[:40]
+	if len(metadata) > max(40, limit*4) {
+		metadata = metadata[:max(40, limit*4)]
 	}
 	out := []domain.Track{}
 	for start := 0; start < len(metadata) && ctx.Err() == nil && len(out) < limit; start += searchConcurrency {
@@ -102,36 +115,42 @@ func (e *Engine) discoveryDJPool(ctx context.Context, limit int) []domain.Track 
 	if !e.OnlineAvailable() || limit <= 0 {
 		return nil
 	}
-	seeds := e.buildTasteWindow(ctx, 10000, 730).artists
-	if len(seeds) > 3 {
-		seeds = seeds[:3]
+	profile := e.CollectionProfile(ctx, time.Now())
+	seeds := []artistWeight{}
+	for _, name := range profile.SeedArtists(16) {
+		seeds = append(seeds, artistWeight{name: name, weight: profile.Artists[identity.Normalize(name)]})
 	}
-	results := make(chan []domain.Track, len(seeds)*2)
+	if len(seeds) > max(3, (limit+7)/8) {
+		seeds = seeds[:max(3, (limit+7)/8)]
+	}
+	neighborLimit := max(2, (limit+max(1, len(seeds))*4-1)/(max(1, len(seeds))*4))
+	trackLimit := max(2, (limit+max(1, len(seeds))*neighborLimit-1)/(max(1, len(seeds))*neighborLimit))
+	results := make(chan []domain.Track, len(seeds)*neighborLimit)
 	done := make(chan struct{})
 	var workers sync.WaitGroup
 	for _, seed := range seeds {
 		workers.Add(1)
 		go func(seed artistWeight) {
 			defer workers.Done()
-			artists := e.similarArtistsCached(ctx, seed.name, 2)
-			if len(artists) > 2 {
-				artists = artists[:2]
+			artists := e.similarArtistsCached(ctx, seed.name, neighborLimit)
+			if len(artists) > neighborLimit {
+				artists = artists[:neighborLimit]
 			}
-			for _, artist := range artists {
+			for artistRank, artist := range artists {
 				if ctx.Err() != nil {
 					return
 				}
-				tracks := e.topTracksCached(ctx, artist.Name, 2)
+				tracks := e.topTracksCached(ctx, artist.Name, trackLimit)
 				metadata := []scoredCand{}
 				for i, t := range tracks {
-					if i >= 2 {
+					if i >= trackLimit {
 						break
 					}
 					metadata = append(metadata, scoredCand{artist: t.Artist, title: t.Name, score: 1})
 				}
-				resolved := e.resolveDJMetadata(ctx, metadata, 2)
-				for _, track := range resolved {
-					recordAnchorOrigin(ctx, track, "artist:"+seed.name+" -> "+artist.Name, seed.name)
+				resolved := e.resolveDJMetadata(ctx, metadata, trackLimit)
+				for trackRank, track := range resolved {
+					recordMusicalOrigin(ctx, track, "artist:"+seed.name+" -> "+artist.Name, retrievalStrength(artistRank)*retrievalStrength(trackRank), seed.name)
 				}
 				results <- resolved
 			}

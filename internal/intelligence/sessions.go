@@ -16,7 +16,7 @@ type SessionRepository interface {
 
 func ValidFeedback(kind FeedbackKind) bool {
 	switch kind {
-	case FeedbackCandidate, FeedbackRecommended, FeedbackQueued, FeedbackStarted, FeedbackShown, FeedbackLike, FeedbackDislike, FeedbackSkip, FeedbackCompleted, FeedbackReplay, FeedbackPlaybackError:
+	case FeedbackCandidate, FeedbackRecommended, FeedbackQueued, FeedbackStarted, FeedbackShown, FeedbackLike, FeedbackUnlike, FeedbackFavoriteAdded, FeedbackFavoriteRemoved, FeedbackArtistOpened, FeedbackAlbumOpened, FeedbackDislike, FeedbackSkip, FeedbackCompleted, FeedbackReplay, FeedbackPlaybackError:
 		return true
 	}
 	return false
@@ -39,4 +39,10 @@ func EventName(kind FeedbackKind) string {
 	default:
 		return string(kind)
 	}
+}
+
+// BehaviorSessionRepository keeps DJ feedback/session revision and the local
+// learning journal in a single transaction, including duplicate delivery.
+type BehaviorSessionRepository interface {
+	RecordDJFeedbackWithBehavior(context.Context, FeedbackEvent, func(string, TrackSummary) (string, error)) (bool, error)
 }

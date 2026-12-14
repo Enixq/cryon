@@ -75,7 +75,7 @@ func (e *Engine) Rotate(ctx context.Context, tracks []domain.Track, limit int) [
 	}
 	if e.store != nil {
 		raw, _ := json.Marshal(seen)
-		_ = e.store.SettingSet(context.WithoutCancel(ctx), "reco.exposures", string(raw))
+		_ = e.store.SettingSet(ctx, "reco.exposures", string(raw))
 	}
 	return tracks
 }

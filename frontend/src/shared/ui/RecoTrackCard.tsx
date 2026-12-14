@@ -1,4 +1,5 @@
 import { useRecoFeedback } from "../lib/useRecoFeedback";
+import { TrackVersions } from "./TrackVersions";
 import { Play, ThumbsDown, ThumbsUp } from "lucide-react";
 import type { Track } from "../types";
 import { Cover } from "./Cover";
@@ -124,6 +125,7 @@ export function RecoTrackCard({ track, onPlay, score, onRate, disabled }: RecoTr
       {track.recommendationReason && (
         <p className="mt-1 line-clamp-2 text-xs text-slate-500">{track.recommendationReason}</p>
       )}
+      <TrackVersions track={track} onPlay={onPlay} />
     </div>
   );
 }

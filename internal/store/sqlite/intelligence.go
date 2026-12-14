@@ -61,6 +61,12 @@ func (s *Store) DJSession(ctx context.Context, id string) (intelligence.SessionP
 }
 
 func (s *Store) RecordDJFeedback(ctx context.Context, event intelligence.FeedbackEvent) (bool, error) {
+	return s.recordDJFeedback(ctx, event, nil)
+}
+func (s *Store) RecordDJFeedbackWithBehavior(ctx context.Context, event intelligence.FeedbackEvent, update func(string, intelligence.TrackSummary) (string, error)) (bool, error) {
+	return s.recordDJFeedback(ctx, event, update)
+}
+func (s *Store) recordDJFeedback(ctx context.Context, event intelligence.FeedbackEvent, update func(string, intelligence.TrackSummary) (string, error)) (bool, error) {
 	if event.ID == "" || event.SessionID == "" || event.TrackID == "" || event.At.IsZero() || !intelligence.ValidFeedback(event.Kind) || event.PlayedMS < 0 || event.DurationMS < 0 {
 		return false, errors.New("invalid DJ feedback")
 	}
@@ -137,6 +143,55 @@ func (s *Store) RecordDJFeedback(ctx context.Context, event intelligence.Feedbac
 	}
 	if _, err = tx.ExecContext(ctx, `UPDATE dj_sessions SET revision=?,profile_json=? WHERE id=?`, profile.Revision, string(updated), profile.ID); err != nil {
 		return false, err
+	}
+	if update != nil {
+		rows, err := tx.QueryContext(ctx, `SELECT candidate_json FROM dj_candidates WHERE session_id=? AND plan_id=?`, event.SessionID, event.PlanID)
+		if err != nil {
+			return false, err
+		}
+		var summary intelligence.TrackSummary
+		matched := false
+		for rows.Next() {
+			var raw string
+			if err = rows.Scan(&raw); err != nil {
+				rows.Close()
+				return false, err
+			}
+			var c intelligence.Candidate
+			if err = json.Unmarshal([]byte(raw), &c); err != nil {
+				rows.Close()
+				return false, err
+			}
+			match := c.Track.ID == event.TrackID
+			for _, v := range c.PlaybackCandidates {
+				match = match || v.ID == event.TrackID
+			}
+			if match {
+				summary = c.Track
+				matched = true
+				break
+			}
+		}
+		rowErr := rows.Err()
+		rows.Close()
+		if rowErr != nil {
+			return false, rowErr
+		}
+		if !matched {
+			return false, errors.New("DJ behavior candidate not found")
+		}
+		var journal string
+		err = tx.QueryRowContext(ctx, `SELECT value FROM settings WHERE key='intelligence.private.reactions'`).Scan(&journal)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return false, err
+		}
+		next, err := update(journal, summary)
+		if err != nil {
+			return false, err
+		}
+		if _, err = tx.ExecContext(ctx, `INSERT INTO settings(key,value,updated_at) VALUES('intelligence.private.reactions',?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at`, next, time.Now().UnixMilli()); err != nil {
+			return false, err
+		}
 	}
 	return true, tx.Commit()
 }

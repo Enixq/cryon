@@ -1,3 +1,5 @@
+import { MusicSourcesSettings } from "../shared/ui/MusicSourcesSettings";
+import { MusicDiscoveryDiagnostics } from "../shared/ui/MusicDiscoveryDiagnostics";
 import {
   FolderOpen,
   Check,
@@ -505,6 +507,7 @@ export function SettingsPage() {
             title="Выбор версии трека"
             description="Эти правила помогают выбрать вариант, когда Cryon ищет воспроизводимую или запасную версию трека."
           >
+            <MusicSourcesSettings />
             <div className="flex flex-col gap-1">
               <Toggle
                 label="Предпочитать локальную копию"
@@ -514,10 +517,6 @@ export function SettingsPage() {
                 }
               />
             </div>
-            <p className="text-xs text-slate-400">
-              Выбор explicit и официальных записей появится после добавления надёжных признаков от
-              источников.
-            </p>
             <div className="mt-3 border-t border-white/8 pt-3">
               <div className="mb-2 text-sm text-slate-300">Приоритет сервисов</div>
               <div className="flex flex-col gap-1">
@@ -562,6 +561,7 @@ export function SettingsPage() {
       {/* ── Диагностика ───────────────────────────────────────────────── */}
       {tab === "diagnostics" && (
         <div className="columns-1 gap-5 lg:columns-2">
+          <MusicDiscoveryDiagnostics />
           <Section
             title="Переключения и ошибки"
             description="Последние события воспроизведения на этом устройстве."

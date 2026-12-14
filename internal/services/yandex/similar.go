@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"Cryon2/internal/domain"
+	"Cryon2/internal/identity"
 )
 
 // Provider song similarity gives track radio a closer seed than artist charts.
@@ -25,10 +26,11 @@ func (s *Service) SimilarTracks(ctx context.Context, seed domain.Track) ([]domai
 			return nil, err
 		}
 		id = ""
+		best := 0.0
 		for _, track := range tracks {
-			if domain.SameRecording(track, artist, seed.Title) {
+			if score, _ := identity.MatchRecording(seed, track); score > best {
 				id = track.ID
-				break
+				best = score
 			}
 		}
 		if id == "" {

@@ -25,7 +25,7 @@ func (a *App) handleDJBehavior(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	e := in.Event
-	valid := e.Kind == intelligence.FeedbackLike || e.Kind == intelligence.FeedbackDislike || e.Kind == intelligence.FeedbackSkip || e.Kind == intelligence.FeedbackCompleted || e.Kind == intelligence.FeedbackReplay
+	valid := intelligence.ValidFeedback(e.Kind)
 	if !valid || e.ID == "" || len(e.ID) > 128 || validateAPITrack(in.Track) != nil || e.PlayedMS < 0 || e.DurationMS < 0 || e.PlayedMS > 24*60*60*1000 || e.DurationMS > 24*60*60*1000 {
 		writeAPIError(w, 400, "некорректное событие")
 		return
@@ -33,6 +33,7 @@ func (a *App) handleDJBehavior(w http.ResponseWriter, r *http.Request) {
 	// Arrival time is authoritative; arbitrary client timestamps cannot amplify weights.
 	e.At = time.Now().UTC()
 	e.TrackID = djTrackID(in.Track)
+	e.RecommendationID = in.Track.RecommendationID
 	if e.DurationMS > 0 && e.PlayedMS > e.DurationMS {
 		e.PlayedMS = e.DurationMS
 	}
@@ -48,12 +49,27 @@ func (a *App) appendDJReaction(ctx context.Context, row djReaction) error {
 	}
 	a.dj.Lock()
 	defer a.dj.Unlock()
-	raw, _, _ := a.store.SettingGet(ctx, "intelligence.private.reactions")
+	raw, _, err := a.store.SettingGet(ctx, "intelligence.private.reactions")
+	if err != nil {
+		return err
+	}
+	next, err := appendReactionJSON(raw, row)
+	if err != nil {
+		return err
+	}
+	return a.store.SettingSet(ctx, "intelligence.private.reactions", next)
+}
+
+func appendReactionJSON(raw string, row djReaction) (string, error) {
 	rows := []djReaction{}
-	_ = json.Unmarshal([]byte(raw), &rows)
+	if raw != "" {
+		if err := json.Unmarshal([]byte(raw), &rows); err != nil {
+			return "", fmt.Errorf("повреждён журнал поведения: %w", err)
+		}
+	}
 	for _, r := range rows {
 		if r.Event.ID == row.Event.ID {
-			return nil
+			return raw, nil
 		}
 	}
 	rows = append(rows, row)
@@ -61,5 +77,5 @@ func (a *App) appendDJReaction(ctx context.Context, row djReaction) error {
 		rows = rows[len(rows)-2000:]
 	}
 	data, _ := json.Marshal(rows)
-	return a.store.SettingSet(ctx, "intelligence.private.reactions", string(data))
+	return string(data), nil
 }

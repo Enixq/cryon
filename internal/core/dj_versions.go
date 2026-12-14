@@ -20,10 +20,10 @@ import (
 	"Cryon2/internal/services/vkweb"
 )
 
-// A queue segment has at most 12 works, 60 source queries, 8 concurrent
+// A ranked reserve has at most 40 works, 60 source queries, 8 concurrent
 // operations and no retries. Existing positive source caches are reused.
 // Late/uncooperative adapters keep their slot until they actually return.
-const djVersionLimit = 12
+const djVersionLimit = 40
 const djVersionConcurrency = 8
 
 type djVersionResult struct {
@@ -45,25 +45,51 @@ func (a *App) djVersionSlots() chan struct{} {
 }
 
 func (a *App) resolveDJVersions(ctx context.Context, ordered []domain.Track, candidates []intelligence.Candidate, diagnostic *DJDiagnostic) ([]domain.Track, []intelligence.Candidate) {
+	return a.resolveMusicVersions(ctx, ordered, candidates, diagnostic, true)
+}
+
+// Shared playback resolution starts only after musical selection. Discovery
+// providers and playback providers are independently configured.
+func (a *App) resolveMusicVersions(ctx context.Context, ordered []domain.Track, candidates []intelligence.Candidate, diagnostic *DJDiagnostic, publish bool) ([]domain.Track, []intelligence.Candidate) {
 	// Minimal engines used without a service registry retain their existing
 	// behavior. Production Windows and gomobile both use NewApp's registry.
 	if a.registry == nil {
 		return ordered, candidates
 	}
+	if diagnostic.Rejections == nil {
+		diagnostic.Rejections = map[string]int{}
+	}
 	if len(ordered) > djVersionLimit {
+		diagnostic.Rejections["resolution_reserve_limit"] += len(ordered) - djVersionLimit
 		ordered = ordered[:djVersionLimit]
 	}
+	diagnostic.ResolutionConsidered = len(ordered)
 	policy := a.djSourcePolicy(ctx)
+	prefs := a.playbackPreferences()
+	versionPrefs := identity.DefaultVersionPreferences()
+	if prefs.Versions != nil {
+		versionPrefs = *prefs.Versions
+	}
+	saveDiagnostic := func() {
+		if publish {
+			a.saveDJDiagnostic(ctx, *diagnostic)
+		}
+	}
 	diagnostic.Stage = "resolving"
 	diagnostic.Sources = a.djSourceDiagnostics(policy)
-	a.saveDJDiagnostic(ctx, *diagnostic)
+	saveDiagnostic()
 	searchCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	results := make(chan djVersionResult, len(ordered)*len(djVersionSources))
 	slots := a.djVersionSlots()
 	cacheScope := a.sourceCacheScope(ctx)
 	queries := make([]atomic.Int32, len(djVersionSources))
+	var queryBudget atomic.Int32
 	completed := make([]int, len(djVersionSources))
+	foundVersions := make([]map[string]domain.Track, len(djVersionSources))
+	for i := range foundVersions {
+		foundVersions[i] = map[string]domain.Track{}
+	}
 	pending := 0
 	for s, status := range diagnostic.Sources {
 		if status.State != "ready" {
@@ -87,6 +113,11 @@ func (a *App) resolveDJVersions(ctx context.Context, ordered []domain.Track, can
 						results <- r
 						continue
 					}
+					if queryBudget.Add(1) > 60 {
+						r.err = errors.New("DJ version search budget exhausted")
+						results <- r
+						continue
+					}
 					select {
 					case slots <- struct{}{}:
 					case <-searchCtx.Done():
@@ -107,7 +138,7 @@ func (a *App) resolveDJVersions(ctx context.Context, ordered []domain.Track, can
 					}
 					callCtx, stop := context.WithTimeout(searchCtx, timeout)
 					queries[s].Add(1)
-					query := ordered[i].Title
+					query := versionSearchTitle(ordered[i])
 					// Local.Search matches each metadata field separately; an
 					// artist+title string would never match a normal local item.
 					if djVersionSources[s] != domain.ServiceLocal && len(ordered[i].Artists) > 0 {
@@ -159,7 +190,7 @@ func (a *App) resolveDJVersions(ctx context.Context, ordered []domain.Track, can
 			}
 		}
 		if time.Since(lastReport) > 400*time.Millisecond {
-			a.saveDJDiagnostic(ctx, *diagnostic)
+			saveDiagnostic()
 			lastReport = time.Now()
 		}
 		d := &diagnostic.Sources[r.source]
@@ -191,19 +222,38 @@ func (a *App) resolveDJVersions(ctx context.Context, ordered []domain.Track, can
 		}
 		d.Found += len(r.tracks)
 		for _, track := range r.tracks {
+			foundVersions[r.source][djTrackID(track)] = track
 			if track.Service != d.Source || track.ID == "" {
 				d.Rejected++
 				d.Reasons["invalid_source_id"]++
 				continue
 			}
 			score, reason := identity.MatchRecording(ordered[r.index], track)
+			alternative := false
+			if score == 0 && identity.EditAlternative(ordered[r.index], track) {
+				// This is a related version, never an equivalent phonogram. The
+				// provider ID/ISRC/version stay intact in a separate candidate.
+				alternative = true
+				score = .82
+			}
 			if score == 0 {
 				d.Rejected++
 				d.Reasons[reason]++
 				continue
 			}
 			d.Matched++
-			pc := domain.PlaybackCandidate{ID: djTrackID(track), CanonicalTrackID: canonical[r.index], Track: track, IdentityConfidence: score, Version: identity.RecordingVersion(ordered[r.index].Title), AvailabilityState: "unchecked"}
+			track.VersionInfo = identity.DescribeVersion(track)
+			canonicalID := canonical[r.index]
+			if alternative {
+				groups := identity.GroupTracks([]domain.Track{track})
+				canonicalID = groups[0].Track.ID
+			}
+			pc := domain.PlaybackCandidate{ID: djTrackID(track), CanonicalTrackID: canonicalID, Track: track, IdentityConfidence: score, Version: track.VersionInfo.Kind, Explicit: track.VersionInfo.ContentRating == domain.ContentExplicit, AvailabilityState: "unchecked"}
+			if !identity.VersionAllowed(track, versionPrefs) {
+				pc.AvailabilityState = "unplayable"
+				pc.RejectionReason = "version_policy"
+				d.Reasons["version_policy"]++
+			}
 			if track.PlayableKind != "" && track.PlayableKind != domain.PlayableStream {
 				pc.AvailabilityState = "unplayable"
 				pc.RejectionReason = "no_direct_stream"
@@ -216,6 +266,27 @@ func (a *App) resolveDJVersions(ctx context.Context, ordered []domain.Track, can
 	cancel()
 	for s := range diagnostic.Sources {
 		d := &diagnostic.Sources[s]
+		all := []domain.Track{}
+		for _, t := range foundVersions[s] {
+			all = append(all, t)
+			v := identity.DescribeVersion(t)
+			switch v.Kind {
+			case domain.VersionOriginal:
+				d.Original++
+			case domain.VersionClean:
+				d.Clean++
+			case domain.VersionCensored:
+				d.Censored++
+			case domain.VersionRadioEdit:
+				d.RadioEdit++
+			case domain.VersionUnknown:
+				d.Unknown++
+			}
+			if v.ContentRating == domain.ContentClean && v.Kind != domain.VersionClean {
+				d.Clean++
+			}
+		}
+		d.Unique = len(identity.GroupTracks(all))
 		d.Queries = int(queries[s].Load())
 		if d.SearchAttempted && completed[s] < len(ordered) {
 			d.Reasons["search_budget_expired"] = len(ordered) - completed[s]
@@ -224,10 +295,25 @@ func (a *App) resolveDJVersions(ctx context.Context, ordered []domain.Track, can
 		}
 		d.SearchAttempted = d.Queries > 0
 	}
-	a.saveDJDiagnostic(ctx, *diagnostic)
+	saveDiagnostic()
 	// Preserve a known source item if catalog search is empty, but still check
 	// its stream. It is never reported as a search hit or an identity match.
 	for i, track := range ordered {
+		// Already discovered alternate source IDs need no additional query.
+		for _, candidate := range candidates {
+			if candidate.Track.ID != djTrackID(track) {
+				continue
+			}
+			for _, pc := range candidate.PlaybackCandidates {
+				for _, status := range diagnostic.Sources {
+					if pc.Track.Service == status.Source && status.State == "ready" {
+						pc.Availability = false
+						pc.AvailabilityState = "unchecked"
+						versions[i] = append(versions[i], pc)
+					}
+				}
+			}
+		}
 		for _, d := range diagnostic.Sources {
 			if d.Source == track.Service && d.Enabled && d.State == "ready" {
 				versions[i] = append(versions[i], domain.PlaybackCandidate{ID: djTrackID(track), CanonicalTrackID: canonical[i], Track: track, IdentityConfidence: 1, Version: identity.RecordingVersion(track.Title), AvailabilityState: "unchecked"})
@@ -236,6 +322,14 @@ func (a *App) resolveDJVersions(ctx context.Context, ordered []domain.Track, can
 		seen := map[string]bool{}
 		unique := []domain.PlaybackCandidate{}
 		for _, pc := range versions[i] {
+			if !identity.VersionAllowed(pc.Track, versionPrefs) || prefs.DisabledSources[pc.Track.Service] {
+				pc.AvailabilityState = "unplayable"
+				pc.RejectionReason = "version_policy"
+			}
+			if prefs.OfficialOnly && pc.Track.Service == domain.ServiceSoundCloud {
+				pc.AvailabilityState = "unplayable"
+				pc.RejectionReason = "official_metadata_unconfirmed"
+			}
 			if !seen[pc.ID] {
 				seen[pc.ID] = true
 				unique = append(unique, pc)
@@ -247,7 +341,40 @@ func (a *App) resolveDJVersions(ctx context.Context, ordered []domain.Track, can
 	counts := map[domain.ServiceID]int{}
 	for i := range versions {
 		sort.SliceStable(versions[i], func(x, y int) bool {
+			l, r := identity.VersionPriority(versions[i][x].Track, versionPrefs), identity.VersionPriority(versions[i][y].Track, versionPrefs)
+			if l != r {
+				return l > r
+			}
+			priority := func(id domain.ServiceID) int {
+				for i, source := range policy.Priority {
+					if id == source {
+						return len(policy.Priority) - i
+					}
+				}
+				return 0
+			}
+			if l, r := priority(versions[i][x].Track.Service), priority(versions[i][y].Track.Service); l != r {
+				return l > r
+			}
 			left, right := djVersionScore(versions[i][x], policy, counts), djVersionScore(versions[i][y], policy, counts)
+			left += float64(prefs.SourcePriority[versions[i][x].Track.Service])
+			right += float64(prefs.SourcePriority[versions[i][y].Track.Service])
+			if prefs.PreferLocal {
+				if versions[i][x].Track.Service == domain.ServiceLocal {
+					left += 100
+				}
+				if versions[i][y].Track.Service == domain.ServiceLocal {
+					right += 100
+				}
+			}
+			if prefs.PreferExplicit {
+				if identity.DescribeVersion(versions[i][x].Track).ContentRating == domain.ContentExplicit {
+					left += 5
+				}
+				if identity.DescribeVersion(versions[i][y].Track).ContentRating == domain.ContentExplicit {
+					right += 5
+				}
+			}
 			if left == right {
 				return versions[i][x].ID < versions[i][y].ID
 			}
@@ -304,7 +431,7 @@ func (a *App) resolveDJVersions(ctx context.Context, ordered []domain.Track, can
 				} else {
 					pc.Availability = true
 					pc.AvailabilityState = "playable"
-					pc.SelectionReason = "identity_stream_priority_diversity"
+					pc.SelectionReason = identity.VersionSelectionReason(pc.Track) + " · идентичность и поток проверены · " + string(pc.Track.Service)
 					r.picked = j
 					return
 				}
@@ -365,7 +492,48 @@ drainChecks:
 			track := versions[i][r.picked].Track
 			// Keep musical metadata and feedback identity independent of uploader
 			// presentation. Raw source metadata remains in PlaybackCandidates.
-			track.Title, track.Artists = anchor.Title, append([]string{}, anchor.Artists...)
+			if score, _ := identity.MatchRecording(anchor, track); score > 0 {
+				track.Title, track.Artists = anchor.Title, append([]string{}, anchor.Artists...)
+				if track.ISRC == "" {
+					track.ISRC = anchor.ISRC
+				}
+				if track.ReleaseDate == "" {
+					track.ReleaseDate = anchor.ReleaseDate
+				}
+				if track.Album == "" {
+					track.Album = anchor.Album
+				}
+				if track.Genre == "" {
+					track.Genre = anchor.Genre
+				}
+				if track.DurationMs == 0 {
+					track.DurationMs = anchor.DurationMs
+				}
+				if track.ArtworkURL == "" {
+					track.ArtworkURL = anchor.ArtworkURL
+				}
+				for _, tag := range anchor.Tags {
+					seen := false
+					for _, have := range track.Tags {
+						if tag == have {
+							seen = true
+							break
+						}
+					}
+					if !seen {
+						track.Tags = append(append([]string{}, track.Tags...), tag)
+					}
+				}
+			}
+			track.VersionInfo = identity.DescribeVersion(versions[i][r.picked].Track)
+			track.RecommendationID = anchor.RecommendationID
+			track.DiscoverySources = append([]string{}, anchor.DiscoverySources...)
+			track.PlaybackReason = versions[i][r.picked].SelectionReason
+			track.Alternatives = nil
+			for _, pc := range versions[i] {
+				v := pc.Track
+				track.Alternatives = append(track.Alternatives, domain.VersionAlternative{ID: v.ID, Service: v.Service, Title: v.Title, Artists: v.Artists, Album: v.Album, ReleaseDate: v.ReleaseDate, ISRC: v.ISRC, DurationMs: v.DurationMs, VersionInfo: identity.DescribeVersion(v), Availability: pc.AvailabilityState, Reason: pc.SelectionReason})
+			}
 			track.DJSessionID, track.DJPlanID, track.RecommendationReason = anchor.DJSessionID, anchor.DJPlanID, anchor.RecommendationReason
 			out = append(out, track)
 			for s := range diagnostic.Sources {
@@ -373,6 +541,17 @@ drainChecks:
 					diagnostic.Sources[s].Chosen++
 				}
 			}
+		} else {
+			if diagnostic.Rejections == nil {
+				diagnostic.Rejections = map[string]int{}
+			}
+			reason := "no_playable_version"
+			if len(versions[i]) == 0 {
+				reason = "no_matching_playback_version"
+			} else if !ok {
+				reason = "playback_probe_deadline"
+			}
+			diagnostic.Rejections[reason]++
 		}
 		for j := range candidates {
 			if candidates[j].Track.ID != djTrackID(anchor) {
@@ -413,7 +592,7 @@ drainChecks:
 	if len(ordered) > 0 && len(out) == 0 {
 		diagnostic.Error = "Музыка отобрана, но источники не подтвердили доступные потоки; подробности по каждому источнику ниже"
 	}
-	a.saveDJDiagnostic(ctx, *diagnostic)
+	saveDiagnostic()
 	return out, candidates
 }
 
@@ -496,6 +675,7 @@ func (a *App) djPlaybackFallback(track domain.Track, failed string, excluded []s
 	}
 	policy := a.djSourcePolicy(ctx)
 	blocked := map[string]bool{djTrackID(track): true}
+	prefs := a.playbackPreferences()
 	for _, id := range excluded {
 		blocked[id] = true
 	}
@@ -517,6 +697,12 @@ func (a *App) djPlaybackFallback(track domain.Track, failed string, excluded []s
 			if blocked[pc.ID] || string(pc.Track.Service) == failed || !policy.Enabled[pc.Track.Service] || pc.AvailabilityState == "unplayable" {
 				continue
 			}
+			if prefs.Versions != nil && !identity.VersionAllowed(pc.Track, *prefs.Versions) {
+				continue
+			}
+			if score, _ := identity.MatchRecording(track, pc.Track); score == 0 {
+				continue
+			}
 			timeout := 3500 * time.Millisecond
 			if pc.Track.Service == domain.ServiceYouTube {
 				timeout = 4 * time.Second
@@ -532,6 +718,10 @@ func (a *App) djPlaybackFallback(track domain.Track, failed string, excluded []s
 			pc.SelectionReason = "same_recording_fallback"
 			pc.Track.Title, pc.Track.Artists = candidate.Track.Title, append([]string{}, candidate.Track.Artists...)
 			pc.Track.DJSessionID, pc.Track.DJPlanID, pc.Track.RecommendationReason = track.DJSessionID, track.DJPlanID, track.RecommendationReason
+			pc.Track.VersionInfo = identity.DescribeVersion(pc.Track)
+			pc.Track.DiscoverySources = track.DiscoverySources
+			pc.Track.PlaybackReason = "Та же фонограмма; резервный поток проверен"
+			pc.Track.Alternatives = track.Alternatives
 			return pc, true
 		}
 	}

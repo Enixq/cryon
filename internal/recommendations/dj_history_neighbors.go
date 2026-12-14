@@ -2,8 +2,8 @@ package recommendations
 
 import (
 	"Cryon2/internal/domain"
+	"Cryon2/internal/identity"
 	"context"
-	"sort"
 	"sync"
 	"time"
 )
@@ -12,56 +12,46 @@ func (e *Engine) historyNeighbors(ctx context.Context, limit int) []domain.Track
 	if e.histFn == nil || e.trackSimilar == nil {
 		return nil
 	}
-	rows, err := e.histFn(ctx, 2000)
+	// Use the same observed, negative-filtered preferences as ordinary mixes.
+	// Starts alone and rejected recordings cannot become a discovery anchor.
+	profile := e.CollectionProfile(ctx, time.Now())
+	seeds := profile.SeedTracks(64)
+	history, err := e.histFn(ctx, 2000)
 	if err != nil {
 		return nil
 	}
-	counts := map[string]float64{}
-	tracks := map[string]domain.Track{}
-	for _, r := range rows {
-		key := trackKey(r.Track)
-		age := time.Since(time.UnixMilli(r.PlayedAtMs)).Hours() / 24
-		if age < 0 {
-			age = 0
-		}
-		counts[key] += 1 / (1 + age/30)
-		tracks[key] = r.Track
+	heard := &identity.RecordingIndex{}
+	for _, row := range history {
+		heard.Add(row.Track)
 	}
-	keys := []string{}
-	for key := range counts {
-		keys = append(keys, key)
-	}
-	sort.Slice(keys, func(i, j int) bool {
-		if counts[keys[i]] == counts[keys[j]] {
-			return keys[i] < keys[j]
+	first := &identity.RecordingIndex{}
+	if len(seeds) > 6 {
+		for _, t := range seeds[:6] {
+			first.Add(t)
 		}
-		return counts[keys[i]] > counts[keys[j]]
-	})
-	if len(keys) > 30 {
-		keys = keys[:30]
 	}
 	anchors := []domain.Track{}
-	for _, key := range keys {
-		anchors = append(anchors, tracks[key])
+	for _, t := range seeds {
+		if heard.Contains(t) && !first.Contains(t) {
+			anchors = append(anchors, t)
+		}
+		if len(anchors) >= 6 {
+			break
+		}
 	}
-	anchors = djAnchors(ctx, anchors, 3)
-	keys = keys[:0]
-	for _, t := range anchors {
-		keys = append(keys, trackKey(t))
-	}
-	result := make([][]domain.Track, len(keys))
+	result := make([][]domain.Track, len(anchors))
 	var wg sync.WaitGroup
-	for i, key := range keys {
+	for i, anchor := range anchors {
 		wg.Add(1)
-		go func(i int, key string) {
+		go func(i int, anchor domain.Track) {
 			defer wg.Done()
 			child, cancel := context.WithTimeout(ctx, 6*time.Second)
 			defer cancel()
-			result[i], _ = e.trackSimilar(child, tracks[key])
-			for _, t := range result[i] {
-				recordOrigin(ctx, t, tracks[key])
+			result[i], _ = e.trackSimilar(child, anchor)
+			for rank, t := range result[i] {
+				recordOrigin(ctx, t, anchor, rank)
 			}
-		}(i, key)
+		}(i, anchor)
 	}
 	wg.Wait()
 	out := []domain.Track{}

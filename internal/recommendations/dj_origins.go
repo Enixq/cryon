@@ -14,10 +14,17 @@ type originRecorder struct {
 	channel intelligence.Channel
 }
 
-func recordOrigin(ctx context.Context, track, anchor domain.Track) {
-	recordAnchorOrigin(ctx, track, string(anchor.Service)+":"+anchor.ID, anchor.Artists...)
+func recordOrigin(ctx context.Context, track, anchor domain.Track, ranks ...int) {
+	rank := 0
+	if len(ranks) > 0 {
+		rank = ranks[0]
+	}
+	recordMusicalOrigin(ctx, track, string(anchor.Service)+":"+anchor.ID, retrievalStrength(rank), anchor.Artists...)
 }
 func recordAnchorOrigin(ctx context.Context, track domain.Track, anchorID string, artists ...string) {
+	recordMusicalOrigin(ctx, track, anchorID, 1, artists...)
+}
+func recordMusicalOrigin(ctx context.Context, track domain.Track, anchorID string, strength float64, artists ...string) {
 	recorder, _ := ctx.Value(originContextKey{}).(*originRecorder)
 	if recorder == nil {
 		return
@@ -25,7 +32,7 @@ func recordAnchorOrigin(ctx context.Context, track domain.Track, anchorID string
 	recorder.Lock()
 	defer recorder.Unlock()
 	key := string(track.Service) + ":" + track.ID
-	recorder.rows[key] = append(recorder.rows[key], intelligence.CandidateOrigin{Channel: recorder.channel, AnchorID: anchorID, AnchorArtists: append([]string{}, artists...)})
+	recorder.rows[key] = append(recorder.rows[key], intelligence.CandidateOrigin{Channel: recorder.channel, AnchorID: anchorID, AnchorArtists: append([]string{}, artists...), Strength: strength})
 }
 func (e *Engine) ExecuteDJTool(ctx context.Context, step intelligence.SearchStep, seed domain.Track) ([]domain.Track, map[string][]intelligence.CandidateOrigin, error) {
 	recorder := &originRecorder{rows: map[string][]intelligence.CandidateOrigin{}, channel: step.Channel}

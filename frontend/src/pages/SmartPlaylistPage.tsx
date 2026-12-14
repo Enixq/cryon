@@ -6,13 +6,9 @@ import { TrackRow } from "../shared/ui/TrackRow";
 import { useTrackListPlayer } from "../store/playerStore";
 import { accentStyle } from "../shared/ui/accents";
 import { formatDuration, pluralWithCount } from "../shared/lib/format";
-import {
-  listFavorites,
-  listHistory,
-  listLocalTracks,
-  onFavoritesChanged,
-} from "../shared/api/client";
-import { deriveRecommendations, deriveSmartPlaylists } from "../shared/lib/recommendations";
+import { listFavorites, listHistory, onFavoritesChanged } from "../shared/api/client";
+import { deriveSmartPlaylists } from "../shared/lib/smartPlaylists";
+import { useRecommendationCollections } from "../shared/lib/useRecommendationCollections";
 import { useRecoFeedback } from "../shared/lib/useRecoFeedback";
 
 // Умный плейлист открывается как отдельный экран (а не «играет сразу по клику»):
@@ -28,7 +24,7 @@ export function SmartPlaylistPage() {
 
   const { data: favorites = [] } = useQuery({ queryKey: ["favorites"], queryFn: listFavorites });
   const { data: history = [] } = useQuery({ queryKey: ["history"], queryFn: listHistory });
-  const { data: localTracks = [] } = useQuery({ queryKey: ["localTracks"], queryFn: listLocalTracks });
+  const recommended = useRecommendationCollections(Boolean(id?.startsWith("rec-")));
 
   useEffect(() => {
     const off = onFavoritesChanged(() => {
@@ -38,14 +34,14 @@ export function SmartPlaylistPage() {
   }, [queryClient]);
 
   const playlist = useMemo(() => {
-    const all = [
-      ...deriveSmartPlaylists(favorites, history),
-      ...deriveRecommendations(favorites, history, localTracks),
-    ];
+    const all = [...deriveSmartPlaylists(favorites, history), ...recommended];
     return all.find((p) => p.id === id);
-  }, [favorites, history, localTracks, id]);
+  }, [favorites, history, recommended, id]);
 
-  const tracks = id?.startsWith("rec-") ? (playlist?.tracks ?? []).filter((track) => feedback.scoreFor(track) >= 0) : playlist?.tracks ?? [];
+  const tracks = id?.startsWith("rec-")
+    ? (playlist?.tracks ?? []).filter((track) => feedback.scoreFor(track) >= 0)
+    : (playlist?.tracks ?? []);
+  const collectionState = recommended.find((p) => p.id === id);
   const totalSeconds = tracks.reduce((sum, t) => sum + t.duration, 0);
 
   if (!playlist || tracks.length === 0) {
@@ -56,9 +52,14 @@ export function SmartPlaylistPage() {
           <div className="max-w-md">
             <Sparkles size={40} className="mx-auto mb-3 opacity-40" />
             <p>
-              Этот умный плейлист собирается автоматически из вашего избранного и истории.
-              Послушайте музыку и отметьте треки сердцем — и он появится здесь.
+              {collectionState
+                ? collectionState.status === "loading" ? "Загружаем подборку…"
+                  : collectionState.message ?? "Подходящих записей пока нет. Попробуйте обновить подборку позже."
+                : "Этот умный плейлист собирается автоматически из вашего избранного и истории. Послушайте музыку и отметьте треки сердцем — и он появится здесь."}
             </p>
+            {collectionState && collectionState.status !== "loading" && (
+              <button onClick={collectionState.retry} className="mt-4 mr-3 rounded-xl border border-white/10 px-4 py-2 text-sm text-white">Повторить</button>
+            )}
             <button
               onClick={() => navigate("/")}
               className="mt-4 rounded-xl border border-white/10 bg-white/5 px-4 py-2 text-sm text-white transition-colors hover:bg-white/10"
@@ -82,11 +83,16 @@ export function SmartPlaylistPage() {
           {playlist.title.charAt(0)}
         </div>
         <div className="flex min-w-0 flex-col items-center gap-3 sm:items-start">
-          <span className="text-sm font-medium uppercase tracking-wider text-slate-400">Умный плейлист</span>
-          <h1 className="max-w-full break-words text-3xl font-black text-white sm:text-5xl">{playlist.title}</h1>
+          <span className="text-sm font-medium uppercase tracking-wider text-slate-400">
+            Умный плейлист
+          </span>
+          <h1 className="max-w-full break-words text-3xl font-black text-white sm:text-5xl">
+            {playlist.title}
+          </h1>
           <p className="text-slate-400">{playlist.description}</p>
           <div className="text-sm text-slate-500">
-            {pluralWithCount(tracks.length, "трек", "трека", "треков")} · {formatDuration(totalSeconds)}
+            {pluralWithCount(tracks.length, "трек", "трека", "треков")} ·{" "}
+            {formatDuration(totalSeconds)}
           </div>
         </div>
       </div>

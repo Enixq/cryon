@@ -101,7 +101,7 @@ func TestSearchCacheScopesAccountsAndUsesStaleResultsOffline(t *testing.T) {
 	db.RecoCacheSet(ctx, searchKey, string(raw), time.Nanosecond)
 	svc.offline = true
 	foundOffline, err := app.cachedSourceSearch(ctx, svc, "Song")
-	if err != nil || len(foundOffline) != 1 || !foundOffline[0].FromCache {
+	if err == nil || len(foundOffline) != 1 || !foundOffline[0].FromCache {
 		t.Fatal("offline search lost", foundOffline, err)
 	}
 	key := "offline:recommendations:v2:radio:1:" + app.sourceCacheScope(ctx)

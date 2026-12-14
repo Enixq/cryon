@@ -17,6 +17,8 @@ const (
 
 // TrackSummary intentionally excludes URLs, credentials and local file paths.
 type TrackSummary struct {
+	ISRC       string   `json:"isrc,omitempty"`
+	Album      string   `json:"album,omitempty"`
 	ID         string   `json:"id"`
 	Title      string   `json:"title"`
 	Artists    []string `json:"artists"`
@@ -30,13 +32,16 @@ type WeightedTag struct {
 }
 
 type TasteProfile struct {
-	Preferences    []ArtistPreference `json:"preferences"`
-	Positive       []TrackSummary     `json:"positive_examples"`
-	Negative       []TrackSummary     `json:"negative_examples"`
-	BlockedArtists []string           `json:"blocked_artists"`
-	Revision       uint64             `json:"revision"`
-	Artists        []string           `json:"artists"`
-	Tags           []WeightedTag      `json:"tags"`
+	Confidence      float64            `json:"confidence"`
+	Preferences     []ArtistPreference `json:"preferences"`
+	Positive        []TrackSummary     `json:"positive_examples"`
+	Negative        []TrackSummary     `json:"negative_examples"`
+	BlockedArtists  []string           `json:"blocked_artists"`
+	NegativeArtists []WeightedTag      `json:"negative_artists,omitempty"`
+	NegativeTags    []WeightedTag      `json:"negative_tags,omitempty"`
+	Revision        uint64             `json:"revision"`
+	Artists         []string           `json:"artists"`
+	Tags            []WeightedTag      `json:"tags"`
 }
 type ArtistPreference struct {
 	Name         string  `json:"name"`
@@ -123,6 +128,7 @@ type Candidate struct {
 	Channels           []Channel                  `json:"channels"`
 }
 type CandidateOrigin struct {
+	Strength      float64  `json:"strength,omitempty"`
 	Channel       Channel  `json:"channel"`
 	AnchorID      string   `json:"anchor_id"`
 	Query         string   `json:"query"`
@@ -135,6 +141,8 @@ type Evidence struct {
 	Feedback           float64 `json:"feedback"`
 	IdentityConfidence float64 `json:"identity_confidence"`
 	TasteSimilarity    float64 `json:"taste_similarity"`
+	TagOverlap         int     `json:"tag_overlap,omitempty"`
+	TagEvidenceKnown   bool    `json:"tag_evidence_known,omitempty"`
 	SeedSimilarity     float64 `json:"seed_similarity"`
 	SeedKnown          bool    `json:"seed_evidence_known"`
 	MetadataQuality    float64 `json:"metadata_quality"`
@@ -162,6 +170,7 @@ type Direction struct {
 }
 
 type SelectionPlan struct {
+	Excluded   map[string]int      `json:"excluded,omitempty"`
 	Scope      Scope               `json:"scope"`
 	PoolID     string              `json:"pool_id"`
 	Ranked     []CandidateDecision `json:"ranked"`
@@ -172,29 +181,35 @@ type SelectionPlan struct {
 type FeedbackKind string
 
 const (
-	FeedbackCandidate     FeedbackKind = "track_candidate_found"
-	FeedbackRecommended   FeedbackKind = "track_recommended"
-	FeedbackQueued        FeedbackKind = "track_queued"
-	FeedbackStarted       FeedbackKind = "playback_started"
-	FeedbackShown         FeedbackKind = "shown"
-	FeedbackLike          FeedbackKind = "like"
-	FeedbackDislike       FeedbackKind = "dislike"
-	FeedbackSkip          FeedbackKind = "skip"
-	FeedbackCompleted     FeedbackKind = "completed"
-	FeedbackReplay        FeedbackKind = "replay"
-	FeedbackPlaybackError FeedbackKind = "playback_error"
+	FeedbackCandidate       FeedbackKind = "track_candidate_found"
+	FeedbackRecommended     FeedbackKind = "track_recommended"
+	FeedbackQueued          FeedbackKind = "track_queued"
+	FeedbackStarted         FeedbackKind = "playback_started"
+	FeedbackShown           FeedbackKind = "shown"
+	FeedbackLike            FeedbackKind = "like"
+	FeedbackUnlike          FeedbackKind = "unlike"
+	FeedbackFavoriteAdded   FeedbackKind = "favorite_added"
+	FeedbackFavoriteRemoved FeedbackKind = "favorite_removed"
+	FeedbackArtistOpened    FeedbackKind = "artist_opened"
+	FeedbackAlbumOpened     FeedbackKind = "album_opened"
+	FeedbackDislike         FeedbackKind = "dislike"
+	FeedbackSkip            FeedbackKind = "skip"
+	FeedbackCompleted       FeedbackKind = "completed"
+	FeedbackReplay          FeedbackKind = "replay"
+	FeedbackPlaybackError   FeedbackKind = "playback_error"
 )
 
 type FeedbackEvent struct {
-	Name       string       `json:"name"`
-	ID         string       `json:"id"`
-	SessionID  string       `json:"session_id"`
-	PlanID     string       `json:"plan_id"`
-	TrackID    string       `json:"track_id"`
-	Kind       FeedbackKind `json:"kind"`
-	PlayedMS   int          `json:"played_ms"`
-	DurationMS int          `json:"duration_ms"`
-	At         time.Time    `json:"at"`
+	RecommendationID string       `json:"recommendation_id,omitempty"`
+	Name             string       `json:"name"`
+	ID               string       `json:"id"`
+	SessionID        string       `json:"session_id"`
+	PlanID           string       `json:"plan_id"`
+	TrackID          string       `json:"track_id"`
+	Kind             FeedbackKind `json:"kind"`
+	PlayedMS         int          `json:"played_ms"`
+	DurationMS       int          `json:"duration_ms"`
+	At               time.Time    `json:"at"`
 }
 
 // Director is invoked only by background workers, never playback handlers.

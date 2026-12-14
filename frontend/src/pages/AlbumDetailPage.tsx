@@ -1,4 +1,6 @@
 import { ArrowLeft, Clock3, Play, ExternalLink } from "lucide-react";
+import { useEffect, useRef } from "react";
+import { reportDJEvent } from "../shared/api/intelligence";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { useTrackListPlayer } from "../store/playerStore";
@@ -107,6 +109,15 @@ export function AlbumDetailPage() {
           : localAlbumTracks;
 
   const totalSeconds = albumTracks.reduce((sum, t) => sum + t.duration, 0);
+  const openedAlbum = useRef("");
+  const firstTrack = albumTracks[0];
+  useEffect(() => {
+    const key = `${artistName}|${albumName}`;
+    if (firstTrack && openedAlbum.current !== key) {
+      openedAlbum.current = key;
+      reportDJEvent(firstTrack, "album_opened");
+    }
+  }, [firstTrack, artistName, albumName]);
 
   // Обложка: явная из state → встроенная обложка локального файла → из трека.
   const coverTrack = albumTracks[0];

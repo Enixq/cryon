@@ -64,7 +64,11 @@ func (e *Engine) rankingWeights(ctx context.Context) RankingWeights {
 // MMR uses maximum similarity to the selected set, not cumulative order penalties.
 func (e *Engine) RankDJCandidates(ctx context.Context, in intelligence.SelectionInput, pool []domain.Track, limit int) (intelligence.SelectionPlan, []domain.Track) {
 	out := intelligence.SelectionPlan{Scope: in.Context.Scope, PoolID: in.PoolID, Ranked: []intelligence.CandidateDecision{}, Avoid: []string{}, Directions: []intelligence.Direction{}}
+	out.Excluded = map[string]int{}
 	w := e.rankingWeights(ctx)
+	reactions := e.rankingReactions(ctx)
+	behavior := e.behaviorWeights(ctx)
+	profile := e.CollectionProfile(ctx, time.Now())
 	type item struct {
 		index  int
 		score  float64
@@ -76,6 +80,10 @@ func (e *Engine) RankDJCandidates(ctx context.Context, in intelligence.Selection
 			break
 		}
 		ev := c.Evidence
+		if profile.recordingBlocked(pool[i]) {
+			out.Excluded["explicit_dislike"]++
+			continue
+		}
 		blocked := false
 		for _, artist := range c.Track.Artists {
 			for _, name := range in.Context.Taste.BlockedArtists {
@@ -85,40 +93,29 @@ func (e *Engine) RankDJCandidates(ctx context.Context, in intelligence.Selection
 			}
 		}
 		if blocked {
+			out.Excluded["explicit_artist_exclusion"]++
 			continue
 		}
-		ev.SessionAffinity = e.sessionTasteAffinity(ctx, c, in.Context.Session.ID)
+		ev.SessionAffinity = sessionAffinityFrom(reactions, behavior, c, in.Context.Session.ID)
 		if ev.MetadataQuality < .65 || ev.IdentityConfidence < .5 || ev.Feedback <= -1 {
+			if ev.Feedback <= -1 {
+				out.Excluded["explicit_dislike"]++
+			} else {
+				out.Excluded["insufficient_metadata_or_identity"]++
+			}
 			continue
 		}
 		graph := ev.GraphAffinity
-		for _, ch := range c.Channels {
-			if ch.Capability == "similar_tracks" {
-				graph = math.Max(graph, .85)
-			}
-			if ch.Capability == "taste_neighbors" || ch.Capability == "history_neighbors" {
-				graph = math.Max(graph, .7)
-			}
-			if ch.Capability == "discovery" {
-				graph = math.Max(graph, .55)
-			}
-		}
-		if in.Context.Session.Mode == intelligence.RadioInfinite {
-			anchorAffinity := 0.0
-			knownAnchor := false
-			for _, origin := range c.Origins {
-				if len(origin.AnchorArtists) > 0 {
-					knownAnchor = true
-					anchorAffinity = math.Max(anchorAffinity, artistAffinity(origin.AnchorArtists, in.Context.Taste))
-				}
-			}
-			if knownAnchor {
-				graph *= .3 + .7*anchorAffinity
-			}
+		if len(c.Origins) > 0 {
+			graph = tasteGraphAffinity(in.Context.Taste, c.Origins)
 		}
 		ev.GraphAffinity = graph
 		in.Candidates[i].Evidence = ev
-		relevance := math.Max(ev.TasteSimilarity, math.Max(ev.ArtistAffinity, graph))
+		tagRelevance := ev.TasteSimilarity
+		if ev.TagEvidenceKnown && ev.TagOverlap < 2 {
+			tagRelevance = 0
+		}
+		relevance := math.Max(tagRelevance, math.Max(ev.ArtistAffinity, graph))
 		seed := ev.SeedSimilarity
 		if in.Context.Session.Mode == intelligence.RadioTrack {
 			if ev.SeedKnown && seed < .08 {
@@ -140,6 +137,7 @@ func (e *Engine) RankDJCandidates(ctx context.Context, in intelligence.Selection
 			relevance = seed
 		}
 		if relevance < .15 {
+			out.Excluded["no_personal_evidence"]++
 			continue
 		}
 		novelty := .25
@@ -148,6 +146,19 @@ func (e *Engine) RankDJCandidates(ctx context.Context, in intelligence.Selection
 		}
 		score := w.Taste*ev.TasteSimilarity + w.Artist*ev.ArtistAffinity + w.Session*ev.SessionAffinity + w.Graph*graph + w.Metadata*ev.MetadataQuality + w.Novelty*in.Strategy.Exploration*novelty
 		score += .08 * math.Max(-1, math.Min(1, ev.Feedback))
+		negative := 0.0
+		for _, a := range c.Track.Artists {
+			for _, n := range in.Context.Taste.NegativeArtists {
+				if identity.Normalize(a) == n.Name {
+					negative = math.Max(negative, n.Weight)
+				}
+			}
+		}
+		negativeTags := tagVector{}
+		for _, n := range in.Context.Taste.NegativeTags {
+			negativeTags[n.Name] = n.Weight
+		}
+		score -= .22*negative + .18*negativeTagAffinity(negativeTags, djTagVector(c.Track.Tags))
 		if in.Context.Session.Mode == intelligence.RadioTrack {
 			adherence := math.Max(.7, in.Strategy.SeedAdherence)
 			score = adherence*seed + (1-adherence)*score
@@ -159,6 +170,7 @@ func (e *Engine) RankDJCandidates(ctx context.Context, in intelligence.Selection
 			score -= w.Repeat * .7
 		}
 		if score < .12 {
+			out.Excluded["insufficient_score_after_penalties"]++
 			continue
 		}
 		reason := fmt.Sprintf("Cryon: вкус %.2f · артист %.2f · связи %.2f · сессия %.2f", ev.TasteSimilarity, ev.ArtistAffinity, graph, ev.SessionAffinity)
@@ -189,6 +201,7 @@ func (e *Engine) RankDJCandidates(ctx context.Context, in intelligence.Selection
 			}
 		}
 		if best < 0 {
+			out.Excluded["artist_diversity"] += len(items)
 			break
 		}
 		it := items[best]
@@ -218,24 +231,39 @@ func artistAffinity(artists []string, taste intelligence.TasteProfile) float64 {
 	return score
 }
 
+type rankingReaction struct {
+	Event intelligence.FeedbackEvent `json:"event"`
+	Track intelligence.TrackSummary  `json:"track"`
+}
+
+func (e *Engine) rankingReactions(ctx context.Context) []rankingReaction {
+	raw, _, _ := e.storeSetting(ctx, "intelligence.private.reactions")
+	var rows []rankingReaction
+	_ = json.Unmarshal([]byte(raw), &rows)
+	return rows
+}
 func (e *Engine) feedbackFor(ctx context.Context, t domain.Track) float64 {
-	fb := e.loadFeedback(ctx)
-	if fb.Tracks[trackKey(t)] < 0 {
+	return feedbackFrom(e.loadFeedback(ctx), e.rankingReactions(ctx), e.behaviorWeights(ctx), t)
+}
+func feedbackFrom(fb feedback, rows []rankingReaction, w intelligence.BehaviorWeights, t domain.Track) float64 {
+	if recordingFeedbackScore(fb, t) < 0 {
 		return -1
 	}
-	if fb.Tracks[trackKey(t)] > 0 {
+	if recordingFeedbackScore(fb, t) > 0 {
 		return 1
 	}
-	raw, _, _ := e.storeSetting(ctx, "intelligence.private.reactions")
-	var rows []struct {
-		Event intelligence.FeedbackEvent `json:"event"`
-		Track intelligence.TrackSummary  `json:"track"`
-	}
-	_ = json.Unmarshal([]byte(raw), &rows)
 	score := 0.0
-	w := e.behaviorWeights(ctx)
+	lastUnlike := time.Time{}
+	for _, r := range rows {
+		if r.Event.Kind == intelligence.FeedbackUnlike && trackKey(domain.Track{Title: r.Track.Title, Artists: r.Track.Artists}) == trackKey(t) && r.Event.At.After(lastUnlike) {
+			lastUnlike = r.Event.At
+		}
+	}
 	for _, r := range rows {
 		if trackKey(domain.Track{Title: r.Track.Title, Artists: r.Track.Artists}) != trackKey(t) {
+			continue
+		}
+		if r.Event.Kind == intelligence.FeedbackLike && lastUnlike.After(r.Event.At) {
 			continue
 		}
 		age := math.Max(0, time.Since(r.Event.At).Hours())
@@ -253,16 +281,12 @@ func (e *Engine) storeSetting(ctx context.Context, key string) (string, bool, er
 }
 
 func (e *Engine) sessionTasteAffinity(ctx context.Context, c intelligence.Candidate, session string) float64 {
-	raw, _, _ := e.storeSetting(ctx, "intelligence.private.reactions")
-	var rows []struct {
-		Event intelligence.FeedbackEvent `json:"event"`
-		Track intelligence.TrackSummary  `json:"track"`
-	}
-	_ = json.Unmarshal([]byte(raw), &rows)
+	return sessionAffinityFrom(e.rankingReactions(ctx), e.behaviorWeights(ctx), c, session)
+}
+func sessionAffinityFrom(rows []rankingReaction, w intelligence.BehaviorWeights, c intelligence.Candidate, session string) float64 {
 	total, matched := 0.0, 0.0
-	w := e.behaviorWeights(ctx)
 	for _, r := range rows {
-		if time.Since(r.Event.At) > 2*time.Hour || (r.Event.SessionID != "" && r.Event.SessionID != session) {
+		if r.Event.At.IsZero() || r.Event.At.After(time.Now()) || time.Since(r.Event.At) > 2*time.Hour || (r.Event.SessionID != "" && r.Event.SessionID != session) {
 			continue
 		}
 		weight := math.Max(0, w.Signal(r.Event))

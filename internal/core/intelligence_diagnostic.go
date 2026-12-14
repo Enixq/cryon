@@ -2,6 +2,7 @@ package core
 
 import (
 	"Cryon2/internal/intelligence"
+	"Cryon2/internal/recommendations"
 	"context"
 	"encoding/json"
 	"time"
@@ -18,30 +19,37 @@ type DJSearchStatus struct {
 	State     string `json:"state"`
 }
 type DJDiagnostic struct {
-	Sources           []DJSourceDiagnostic         `json:"sources,omitempty"`
-	StrategySource    string                       `json:"strategySource"`
-	LLMCalls          int                          `json:"llmCalls"`
-	PlanFromCache     bool                         `json:"planFromCache"`
-	Engine            string                       `json:"engine,omitempty"`
-	Warning           string                       `json:"warning,omitempty"`
-	RequestDeadlineAt string                       `json:"requestDeadlineAt,omitempty"`
-	Tokens            int                          `json:"tokens"`
-	Outcomes          []intelligence.SearchOutcome `json:"outcomes"`
-	JobID             string                       `json:"jobId"`
-	ResultID          string                       `json:"resultId"`
-	SessionID         string                       `json:"sessionId"`
-	Mode              string                       `json:"mode"`
-	Iteration         int                          `json:"iteration"`
-	ConfigRevision    uint64                       `json:"configRevision"`
-	Stage             string                       `json:"stage"`
-	Error             string                       `json:"error,omitempty"`
-	Found             int                          `json:"found"`
-	Candidates        int                          `json:"candidates"`
-	LocalAdmitted     int                          `json:"localAdmitted"`
-	AISelected        int                          `json:"aiSelected"`
-	Selected          int                          `json:"selected"`
-	Searches          []DJSearchStatus             `json:"searches"`
-	UpdatedAt         string                       `json:"updatedAt"`
+	DiscoverySources     []recommendations.SourceDiagnostic `json:"discoverySources,omitempty"`
+	Requested            int                                `json:"requested"`
+	ResolutionConsidered int                                `json:"resolutionConsidered"`
+	Resolved             int                                `json:"resolved"`
+	Rejections           map[string]int                     `json:"rejections,omitempty"`
+	Seeds                []intelligence.TrackSummary        `json:"seeds,omitempty"`
+	SeedArtists          []string                           `json:"seedArtists,omitempty"`
+	Sources              []DJSourceDiagnostic               `json:"sources,omitempty"`
+	StrategySource       string                             `json:"strategySource"`
+	LLMCalls             int                                `json:"llmCalls"`
+	PlanFromCache        bool                               `json:"planFromCache"`
+	Engine               string                             `json:"engine,omitempty"`
+	Warning              string                             `json:"warning,omitempty"`
+	RequestDeadlineAt    string                             `json:"requestDeadlineAt,omitempty"`
+	Tokens               int                                `json:"tokens"`
+	Outcomes             []intelligence.SearchOutcome       `json:"outcomes"`
+	JobID                string                             `json:"jobId"`
+	ResultID             string                             `json:"resultId"`
+	SessionID            string                             `json:"sessionId"`
+	Mode                 string                             `json:"mode"`
+	Iteration            int                                `json:"iteration"`
+	ConfigRevision       uint64                             `json:"configRevision"`
+	Stage                string                             `json:"stage"`
+	Error                string                             `json:"error,omitempty"`
+	Found                int                                `json:"found"`
+	Candidates           int                                `json:"candidates"`
+	LocalAdmitted        int                                `json:"localAdmitted"`
+	AISelected           int                                `json:"aiSelected"`
+	Selected             int                                `json:"selected"`
+	Searches             []DJSearchStatus                   `json:"searches"`
+	UpdatedAt            string                             `json:"updatedAt"`
 }
 
 func (a *App) saveDJDiagnostic(ctx context.Context, d DJDiagnostic) {
@@ -99,13 +107,16 @@ type djReaction struct {
 	Track intelligence.TrackSummary  `json:"track"`
 }
 
-func (a *App) saveDJReaction(ctx context.Context, event intelligence.FeedbackEvent, repo intelligence.SessionRepository) {
+func behaviorReactionKind(kind intelligence.FeedbackKind) bool {
+	return kind != intelligence.FeedbackPlaybackError && kind != intelligence.FeedbackCandidate && kind != intelligence.FeedbackRecommended && kind != intelligence.FeedbackShown && kind != intelligence.FeedbackQueued && kind != intelligence.FeedbackStarted
+}
+func (a *App) saveDJReaction(ctx context.Context, event intelligence.FeedbackEvent, repo intelligence.SessionRepository) error {
 	if event.Kind == intelligence.FeedbackPlaybackError || event.Kind == intelligence.FeedbackCandidate || event.Kind == intelligence.FeedbackRecommended || event.Kind == intelligence.FeedbackShown || event.Kind == intelligence.FeedbackQueued || event.Kind == intelligence.FeedbackStarted {
-		return
+		return nil
 	}
 	candidates, err := repo.DJCandidates(ctx, event.SessionID, event.PlanID)
 	if err != nil {
-		return
+		return err
 	}
 	for _, candidate := range candidates {
 		matches := candidate.Track.ID == event.TrackID
@@ -117,9 +128,9 @@ func (a *App) saveDJReaction(ctx context.Context, event intelligence.FeedbackEve
 		if !matches {
 			continue
 		}
-		a.appendDJReaction(ctx, djReaction{event, candidate.Track})
-		return
+		return a.appendDJReaction(ctx, djReaction{event, candidate.Track})
 	}
+	return nil
 }
 
 func (a *App) saveDJTasteSnapshot(ctx context.Context, job string, taste intelligence.TasteProfile) {

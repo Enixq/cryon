@@ -11,12 +11,12 @@ import {
   deletePlaylist,
   listFavorites,
   listHistory,
-  listLocalTracks,
   listPlaylists,
   type UserPlaylistDto,
 } from "../shared/api/client";
 import { pluralWithCount } from "../shared/lib/format";
-import { deriveRecommendations, deriveSmartPlaylists } from "../shared/lib/recommendations";
+import { deriveSmartPlaylists } from "../shared/lib/smartPlaylists";
+import { useRecommendationCollections } from "../shared/lib/useRecommendationCollections";
 import * as App from "../../wailsjs/go/main/App";
 
 export function PlaylistsPage() {
@@ -42,10 +42,7 @@ export function PlaylistsPage() {
     queryFn: listHistory,
   });
 
-  const { data: localTracks = [] } = useQuery({
-    queryKey: ["localTracks"],
-    queryFn: listLocalTracks,
-  });
+  const recommended = useRecommendationCollections();
 
   const createMutation = useMutation({
     mutationFn: () => createPlaylist(title.trim(), description.trim()),
@@ -73,10 +70,6 @@ export function PlaylistsPage() {
   const smartPlaylists = useMemo(
     () => deriveSmartPlaylists(favorites, history),
     [favorites, history],
-  );
-  const recommended = useMemo(
-    () => deriveRecommendations(favorites, history, localTracks),
-    [favorites, history, localTracks],
   );
 
   return (

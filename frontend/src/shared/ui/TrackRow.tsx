@@ -1,4 +1,5 @@
 import { useRecoFeedback } from "../lib/useRecoFeedback";
+import { TrackVersions } from "./TrackVersions";
 import { Play, Pause, ThumbsDown, ThumbsUp } from "lucide-react";
 import type { Track } from "../types";
 import { Cover } from "./Cover";
@@ -129,6 +130,7 @@ export function TrackRow({
               {track.recommendationReason || "Для прослушивания без сети скачайте трек"}
             </p>
           )}
+          <TrackVersions track={track} onPlay={onPlay} />
         </div>
       </div>
 

@@ -18,6 +18,12 @@ type DJSourcePolicy struct {
 }
 
 type DJSourceDiagnostic struct {
+	Unique          int              `json:"unique"`
+	Original        int              `json:"original"`
+	Clean           int              `json:"clean"`
+	Censored        int              `json:"censored"`
+	RadioEdit       int              `json:"radioEdit"`
+	Unknown         int              `json:"unknown"`
 	Source          domain.ServiceID `json:"source"`
 	Enabled         bool             `json:"enabled"`
 	Auth            string           `json:"auth"`

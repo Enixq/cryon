@@ -35,6 +35,33 @@ func (s *notificationFeedbackStore) FavoriteRemove(_ context.Context, service do
 	delete(s.favorites, id)
 	return nil
 }
+func (s *notificationFeedbackStore) FavoriteList(context.Context) ([]domain.Track, error) {
+	rows := []domain.Track{}
+	for _, t := range s.favorites {
+		rows = append(rows, t)
+	}
+	return rows, nil
+}
+
+func (s *notificationFeedbackStore) FavoriteWithBehavior(ctx context.Context, t domain.Track, added bool, update func(map[string]string, domain.Track, bool) (map[string]string, error)) error {
+	stored, exists := s.favorites[t.ID]
+	if !exists {
+		stored = t
+	}
+	next, err := update(s.settings, stored, exists != added)
+	if err != nil {
+		return err
+	}
+	if added {
+		s.favorites[t.ID] = t
+	} else {
+		delete(s.favorites, t.ID)
+	}
+	for k, v := range next {
+		s.settings[k] = v
+	}
+	return nil
+}
 
 func TestNotificationFeedbackUpdatesLibraryAndPersistedRecommendations(t *testing.T) {
 	s := &notificationFeedbackStore{settings: map[string]string{}, favorites: map[string]domain.Track{}}

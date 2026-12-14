@@ -664,6 +664,13 @@ class CryonPlaybackService : MediaSessionService() {
         return JSONObject().put("id", id.substringAfter(':')).put("service", track.optString("source", id.substringBefore(':')))
             .put("title", track.optString("title")).put("artists", track.optJSONArray("artists") ?: JSONArray().put(track.optString("primaryArtist").ifBlank { track.optString("artist") }))
             .put("album", track.optString("album")).put("durationMs", track.optLong("duration") * 1000)
+            .put("genre", track.optString("genre")).put("tags", track.optJSONArray("tags") ?: JSONArray())
+            .put("isrc", track.optString("isrc")).put("releaseDate", track.optString("releaseDate"))
+            .put("recommendationId", track.optString("recommendationId"))
+			.put("versionInfo", track.optJSONObject("versionInfo") ?: JSONObject())
+			.put("discoverySources", track.optJSONArray("discoverySources") ?: JSONArray())
+			.put("playbackReason", track.optString("playbackReason"))
+			.put("alternatives", track.optJSONArray("alternatives") ?: JSONArray())
             .put("artworkUrl", track.optString("coverUrl")).put("playableKind", track.optString("playableKind", "stream"))
             .put("forcedSource", track.optBoolean("forcedSource"))
             .put("externalUrl", track.optString("externalUrl"))
@@ -713,8 +720,15 @@ class CryonPlaybackService : MediaSessionService() {
         val artists = track.optJSONArray("artists") ?: JSONArray()
         return JSONObject().put("id", track.optString("service") + ":" + track.optString("id"))
             .put("source", track.optString("service")).put("title", track.optString("title"))
+            .put("genre", track.optString("genre")).put("tags", track.optJSONArray("tags") ?: JSONArray())
+            .put("isrc", track.optString("isrc")).put("releaseDate", track.optString("releaseDate"))
+            .put("recommendationId", track.optString("recommendationId"))
             .put("artists", artists).put("artist", (0 until artists.length()).joinToString(", ") { artists.optString(it) })
             .put("djSessionId", track.optString("djSessionId")).put("djPlanId", track.optString("djPlanId")).put("recommendationReason", track.optString("recommendationReason"))
+			.put("versionInfo", track.optJSONObject("versionInfo") ?: JSONObject())
+			.put("discoverySources", track.optJSONArray("discoverySources") ?: JSONArray())
+			.put("playbackReason", track.optString("playbackReason"))
+			.put("alternatives", track.optJSONArray("alternatives") ?: JSONArray())
             .put("primaryArtist", artists.optString(0)).put("album", track.optString("album"))
             .put("duration", track.optLong("durationMs") / 1000).put("coverUrl", track.optString("artworkUrl"))
             .put("playableKind", track.optString("playableKind", "stream")).put("quality", track.optString("quality"))
@@ -843,17 +857,23 @@ class CryonPlaybackService : MediaSessionService() {
     private fun reportDJ(kind: String, track: JSONObject? = queue.getOrNull(queueIndex), playedMs: Long = player?.currentPosition ?: 0) {
         val spec = track ?: return
         val session = spec.optString("djSessionId").ifBlank { djSessionId }
-        if (session.isBlank() && kind !in listOf("like", "dislike", "skip", "completed", "replay")) return
         val observed = if (kind == "completed") listening.remove(spec.optString("id"))?.get(2) ?: 0L else playedMs
+        val report = behaviorRequest(kind, spec, session, observed) ?: return
+        feedbackWorker.execute { runCatching { request(report.first, report.second) } }
+    }
+
+    private fun behaviorRequest(kind: String, spec: JSONObject, session: String, playedMs: Long): Pair<String, JSONObject>? {
+        if (session.isBlank() && kind !in listOf("playback_started", "playback_error", "like", "unlike", "dislike", "skip", "completed", "replay")) return null
         val event = JSONObject().put("id", java.util.UUID.randomUUID().toString()).put("session_id", session).put("plan_id", spec.optString("djPlanId"))
-            .put("track_id", spec.optString("id")).put("kind", kind).put("played_ms", observed.coerceAtLeast(0)).put("duration_ms", (spec.optDouble("duration",0.0)*1000).toLong().coerceAtLeast(0))
+            .put("track_id", spec.optString("id")).put("kind", kind).put("played_ms", playedMs.coerceAtLeast(0)).put("duration_ms", (spec.optDouble("duration",0.0)*1000).toLong().coerceAtLeast(0))
+            .put("recommendation_id", spec.optString("recommendationId"))
             .put("at", java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", java.util.Locale.ROOT).apply {
                 timeZone = java.util.TimeZone.getTimeZone("UTC")
             }.format(java.util.Date()))
         val body = if (session.isBlank()) JSONObject().put("track", backendTrack(spec)).put("event", event) else event
-        val endpoint = if (session.isBlank()) "/v1/intelligence/behavior" else "/v1/intelligence/feedback"
-        feedbackWorker.execute { runCatching { request(endpoint, body) } }
+        return Pair(if (session.isBlank()) "/v1/intelligence/behavior" else "/v1/intelligence/feedback", body)
     }
+
     private fun skipNext() {
         reportDJ("skip")
         val p = player ?: return

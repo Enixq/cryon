@@ -24,6 +24,11 @@ import {
 import { tracks as mockTracks } from "../mocks/data";
 import { catalogCollection } from "../shared/api/collections";
 import type { Track } from "../shared/types";
+import {
+  recommendationDiagnostic,
+  recommendationEmptyReason,
+} from "../shared/api/recommendationDiagnostics";
+import { hasApiV1Runtime } from "../shared/api/v1";
 
 /** Данные для веб-режима (без Wails-биндингов). */
 function mockForKind(kind: string) {
@@ -111,7 +116,7 @@ const collectionMeta: Record<string, CollectionMeta> = {
     title: "Снято с повторов",
     subtitle: "Открытия недели: артисты, которых вы ещё не слушали",
     emptyHint:
-      "Подборка обновляется раз в неделю по похожим артистам. Нужен ключ Last.fm в настройках и немного истории прослушиваний.",
+      "Ищем новых исполнителей по вашей любимой музыке через доступные каталоги. Проверьте подключение источников или повторите поиск.",
     rateable: true,
   },
 };
@@ -192,7 +197,8 @@ export function CollectionPage() {
     // placeholderData запрос сразу считается успешным (isLoading никогда не
     // становится true), и вместо скелетона пользователь видел 20 демо-треков
     // с чужими обложками, по которым Play молчит.
-    placeholderData: isWailsRuntime() ? undefined : () => (kind ? mockForKind(kind) : []),
+    placeholderData:
+      isWailsRuntime() || hasApiV1Runtime() ? undefined : () => (kind ? mockForKind(kind) : []),
     // Кэш 5 минут — не дёргаем бэкенд при каждом заходе.
     staleTime: kind === "cryon-ai" ? 0 : 5 * 60 * 1000,
     refetchInterval: kind === "cryon-ai" ? 5000 : false,
@@ -209,6 +215,22 @@ export function CollectionPage() {
     retry: false,
   });
   const data = kind === "cryon-ai" ? djView.data?.tracks : legacyData;
+  const diagnosticKind = (
+    {
+      "for-you": "personal",
+      m1: "daily",
+      m2: "radar",
+      "new-releases": "radar",
+      m4: "weekly",
+    } as Record<string, string>
+  )[kind ?? ""];
+  const diagnostic = useQuery({
+    queryKey: ["recommendationDiagnostic", diagnosticKind, legacyData],
+    queryFn: () => recommendationDiagnostic(diagnosticKind),
+    enabled:
+      Boolean(diagnosticKind) && !legacyFetching && hasApiV1Runtime(),
+    retry: false,
+  });
   const isLoading = kind === "cryon-ai" ? djView.isLoading : legacyLoading;
   const isFetching = kind === "cryon-ai" ? djView.isFetching : legacyFetching;
   const error = kind === "cryon-ai" ? djView.error : legacyError;
@@ -288,7 +310,7 @@ export function CollectionPage() {
           action={{ label: "Попробовать снова", onClick: () => void refetch() }}
         />
       ) : items.length === 0 ? (
-        <EmptyState hint={meta.emptyHint} />
+        <EmptyState hint={recommendationEmptyReason(diagnostic.data) ?? meta.emptyHint} />
       ) : (
         <div className="flex flex-col">
           {items.map((track, i) => (

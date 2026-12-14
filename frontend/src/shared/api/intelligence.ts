@@ -12,6 +12,13 @@ export const djPollingOptions = {
 };
 
 export type DJDiagnostic = {
+  discoverySources?: import("./recommendationDiagnostics").MusicSourceDiagnostic[];
+  requested?: number;
+  resolutionConsidered?: number;
+  resolved?: number;
+  rejections?: Record<string, number>;
+  seeds?: { title: string; artists: string[] }[];
+  seedArtists?: string[];
   sources?: DJSourceDiagnostic[];
   requestDeadlineAt?: string;
   strategySource?: string;
@@ -44,6 +51,12 @@ export type DJDiagnostic = {
   }[];
 };
 export type DJSourceDiagnostic = {
+  unique?: number;
+  original?: number;
+  clean?: number;
+  censored?: number;
+  radioEdit?: number;
+  unknown?: number;
   source: string;
   enabled: boolean;
   auth: string;
@@ -224,6 +237,9 @@ export function reportDJEvent(
     | "playback_started"
     | "shown"
     | "like"
+    | "unlike"
+    | "artist_opened"
+    | "album_opened"
     | "dislike"
     | "skip"
     | "completed"
@@ -234,7 +250,20 @@ export function reportDJEvent(
   const session = track.djSessionId || sessions.get(track.id);
   if (!hasApiV1Runtime()) return;
   if (!session) {
-    if (["like", "dislike", "skip", "completed", "replay"].includes(kind)) {
+    if (
+      [
+        "playback_started",
+        "playback_error",
+        "like",
+        "unlike",
+        "artist_opened",
+        "album_opened",
+        "dislike",
+        "skip",
+        "completed",
+        "replay",
+      ].includes(kind)
+    ) {
       void request("/v1/intelligence/behavior", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -243,6 +272,7 @@ export function reportDJEvent(
           event: {
             id: crypto.randomUUID(),
             track_id: track.id,
+            recommendation_id: track.recommendationId,
             kind,
             played_ms: Math.max(0, Math.round(playedMs)),
             duration_ms: Math.max(0, Math.round(track.duration * 1000)),

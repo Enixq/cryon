@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/json"
+	"math"
 	"sort"
 	"strings"
 	"sync"
@@ -21,6 +22,9 @@ func (e *Engine) SetDJSourceSearch(sources func() []string, search func(context.
 }
 
 func (e *Engine) DJChannels() []intelligence.ChannelBudget {
+	if e.discovery != nil {
+		return []intelligence.ChannelBudget{{Channel: intelligence.Channel{Provider: "cryon", Capability: "discovery"}, MaxCandidates: 160}, {Channel: intelligence.Channel{Provider: "cryon", Capability: "library"}, MaxCandidates: 40}}
+	}
 	out := []intelligence.ChannelBudget{{Channel: intelligence.Channel{Provider: "cryon", Capability: "discovery"}, MaxCandidates: 40}}
 	if e.trackSimilar != nil && e.favFn != nil && (e.trackSimilarAvailable == nil || e.trackSimilarAvailable()) {
 		out = append(out, intelligence.ChannelBudget{Channel: intelligence.Channel{Provider: "cryon", Capability: "taste_neighbors"}, MaxCandidates: 20})
@@ -84,7 +88,11 @@ func (e *Engine) ExecuteDJStep(ctx context.Context, step intelligence.SearchStep
 		case (intelligence.Channel{Provider: "cryon", Capability: "discovery"}):
 			// Only graph-derived candidates belong to this channel. AutoMix's
 			// fallback searches favorite names and cannot supply graph evidence.
-			tracks = e.discoveryDJPool(ctx, step.Limit)
+			if e.discovery != nil {
+				tracks = e.independentDJPool(ctx, step.Limit)
+			} else {
+				tracks = e.discoveryDJPool(ctx, step.Limit)
+			}
 		case (intelligence.Channel{Provider: "cryon", Capability: "taste_neighbors"}):
 			tracks = e.tasteNeighbors(ctx, step.Limit)
 		case (intelligence.Channel{Provider: "cryon", Capability: "history_neighbors"}):
@@ -118,8 +126,8 @@ func (e *Engine) ExecuteDJStep(ctx context.Context, step intelligence.SearchStep
 		case (intelligence.Channel{Provider: "yandex", Capability: "similar_tracks"}):
 			if e.trackSimilar != nil {
 				tracks, err = e.trackSimilar(ctx, seed)
-				for _, t := range tracks {
-					recordOrigin(ctx, t, seed)
+				for rank, t := range tracks {
+					recordOrigin(ctx, t, seed, rank)
 				}
 			}
 		}
@@ -127,11 +135,11 @@ func (e *Engine) ExecuteDJStep(ctx context.Context, step intelligence.SearchStep
 	tracks = e.Allowed(ctx, tracks)
 	filtered := []domain.Track{}
 	for _, t := range balanceDJSources(tracks) {
-		if t.PlayableKind == "" || t.PlayableKind == domain.PlayableStream {
+		if e.discovery != nil || t.PlayableKind == "" || t.PlayableKind == domain.PlayableStream {
 			filtered = append(filtered, t)
 		}
 	}
-	if len(filtered) > step.Limit {
+	if e.discovery == nil && len(filtered) > step.Limit {
 		filtered = filtered[:step.Limit]
 	}
 	return filtered, err
@@ -143,11 +151,7 @@ func (e *Engine) tasteNeighbors(ctx context.Context, limit int) []domain.Track {
 	if e.favFn == nil || e.trackSimilar == nil {
 		return nil
 	}
-	seeds, err := e.favFn(ctx)
-	if err != nil {
-		return nil
-	}
-	seeds = djAnchors(ctx, seeds, 3)
+	seeds := e.CollectionProfile(ctx, time.Now()).SeedTracks(6)
 	rows := make([][]domain.Track, len(seeds))
 	var wg sync.WaitGroup
 	for i, seed := range seeds {
@@ -157,8 +161,8 @@ func (e *Engine) tasteNeighbors(ctx context.Context, limit int) []domain.Track {
 			child, cancel := context.WithTimeout(ctx, 8*time.Second)
 			defer cancel()
 			rows[i], _ = e.trackSimilar(child, seed)
-			for _, t := range rows[i] {
-				recordOrigin(ctx, t, seed)
+			for rank, t := range rows[i] {
+				recordOrigin(ctx, t, seed, rank)
 			}
 		}(i, seed)
 	}
@@ -201,7 +205,7 @@ func (e *Engine) FinalizeDJ(ctx context.Context, tracks []domain.Track, exclude 
 		seen[identity.Normalize(strings.Join(t.Artists, " "))+"|"+identity.Normalize(t.Title)] = true
 	}
 	out := []domain.Track{}
-	for _, group := range identity.GroupTracks(e.Allowed(ctx, tracks)) {
+	for _, group := range musicalGroups(e.Allowed(ctx, tracks)) {
 		if len(group.Candidates) == 0 {
 			continue
 		}
@@ -261,40 +265,29 @@ func (e *Engine) DJUnfamiliarArtists(ctx context.Context, tracks []domain.Track)
 // IntelligenceTaste exposes only compact metadata from the existing profile.
 // Its revision changes when the exported content changes, not just on likes.
 func (e *Engine) IntelligenceTaste(ctx context.Context) intelligence.TasteProfile {
-	out := intelligence.TasteProfile{Artists: []string{}, Tags: []intelligence.WeightedTag{}}
+	out := intelligence.TasteProfile{Artists: []string{}, Tags: []intelligence.WeightedTag{}, Preferences: []intelligence.ArtistPreference{}, Positive: []intelligence.TrackSummary{}, Negative: []intelligence.TrackSummary{}, BlockedArtists: []string{}}
 	if e == nil {
 		return out
 	}
-	profile := e.buildTasteWindow(ctx, 10000, 730)
-	for _, artist := range profile.artists {
-		if len(out.Artists) == 20 {
-			break
-		}
-		out.Artists = append(out.Artists, artist.name)
+	profile := e.CollectionProfile(ctx, time.Now())
+	out.Confidence = profile.Confidence
+	for name, weight := range profile.NegativeArtists {
+		out.NegativeArtists = append(out.NegativeArtists, intelligence.WeightedTag{Name: name, Weight: weight})
 	}
-	// Reuse locally stored genres only. This accessor never enriches over network.
-	tags := map[string]float64{}
-	addTags := func(tracks []domain.Track, weight float64) {
-		for _, track := range tracks {
-			if genre := strings.TrimSpace(strings.ToLower(track.Genre)); genre != "" {
-				tags[genre] += weight
-			}
-		}
+	for name, weight := range profile.NegativeTags {
+		out.NegativeTags = append(out.NegativeTags, intelligence.WeightedTag{Name: name, Weight: weight})
 	}
-	if e.favFn != nil {
-		if tracks, err := e.favFn(ctx); err == nil {
-			addTags(tracks, 2)
+	sort.Slice(out.NegativeArtists, func(i, j int) bool { return out.NegativeArtists[i].Name < out.NegativeArtists[j].Name })
+	sort.Slice(out.NegativeTags, func(i, j int) bool { return out.NegativeTags[i].Name < out.NegativeTags[j].Name })
+
+	for _, name := range profile.seeds[:min(100, len(profile.seeds))] {
+		if len(out.Artists) < 20 {
+			out.Artists = append(out.Artists, name)
 		}
+		out.Preferences = append(out.Preferences, intelligence.ArtistPreference{Name: name, Weight: math.Round(profile.Artists[identity.Normalize(name)]*1000) / 1000, Confidence: math.Round(profile.Confidence*1000) / 1000})
 	}
-	if e.histFn != nil {
-		if rows, err := e.histFn(ctx, 2000); err == nil {
-			for _, row := range rows {
-				addTags([]domain.Track{row.Track}, 1)
-			}
-		}
-	}
-	for name, weight := range tags {
-		out.Tags = append(out.Tags, intelligence.WeightedTag{Name: name, Weight: weight})
+	for name, weight := range profile.Tags {
+		out.Tags = append(out.Tags, intelligence.WeightedTag{Name: name, Weight: math.Round(weight*1000) / 1000})
 	}
 	sort.Slice(out.Tags, func(i, j int) bool {
 		if out.Tags[i].Weight == out.Tags[j].Weight {
@@ -302,16 +295,32 @@ func (e *Engine) IntelligenceTaste(ctx context.Context) intelligence.TasteProfil
 		}
 		return out.Tags[i].Weight > out.Tags[j].Weight
 	})
-	if len(out.Tags) > 15 {
-		out.Tags = out.Tags[:15]
+	if len(out.Tags) > 30 {
+		out.Tags = out.Tags[:30]
 	}
-	e.enrichDJTaste(ctx, &out)
-	raw, _ := json.Marshal(struct {
-		Taste            intelligence.TasteProfile
-		FeedbackRevision int
-	}{out, profile.feedbackRev})
+	for name := range profile.blockedArtists {
+		out.BlockedArtists = append(out.BlockedArtists, name)
+	}
+	sort.Strings(out.BlockedArtists)
+	seen := map[string]bool{}
+	for _, t := range profile.SeedTracks(12) {
+		out.Positive = append(out.Positive, intelligence.TrackSummary{ID: string(t.Service) + ":" + t.ID, Title: t.Title, Artists: t.Artists, Album: t.Album, Tags: append(append([]string{}, t.Tags...), t.Genre), DurationMS: t.DurationMs, ISRC: t.ISRC})
+	}
+	for _, t := range profile.library {
+		key := trackKey(t)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		summary := intelligence.TrackSummary{ID: string(t.Service) + ":" + t.ID, Title: t.Title, Artists: t.Artists, Album: t.Album, Tags: append(append([]string{}, t.Tags...), t.Genre), DurationMS: t.DurationMs}
+		if profile.recordingBlocked(t) {
+			if len(out.Negative) < 12 {
+				out.Negative = append(out.Negative, summary)
+			}
+		}
+	}
+	raw, _ := json.Marshal(out)
 	digest := sha256.Sum256(raw)
-	// Keep revisions exactly representable in JSON/JavaScript and model output.
 	out.Revision = binary.BigEndian.Uint64(digest[:8]) & ((1 << 52) - 1)
 	return out
 }

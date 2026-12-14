@@ -1,5 +1,6 @@
 import { ArrowLeft, Play, Music2, ExternalLink } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { reportDJEvent } from "../shared/api/intelligence";
 import { useNavigate, useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { useTrackListPlayer } from "../store/playerStore";
@@ -27,7 +28,11 @@ export function ArtistPage() {
 
   const artistName = name ? decodeURIComponent(name) : "";
 
-  const { data: artist, isFetching, isError } = useQuery({
+  const {
+    data: artist,
+    isFetching,
+    isError,
+  } = useQuery({
     queryKey: ["artist", artistName],
     queryFn: () => getArtist(artistName),
     enabled: artistName.length > 0,
@@ -35,6 +40,14 @@ export function ArtistPage() {
   });
 
   const topTracks = artist?.topTracks ?? [];
+  const openedArtist = useRef("");
+  const firstTrack = topTracks[0];
+  useEffect(() => {
+    if (firstTrack && openedArtist.current !== artistName) {
+      openedArtist.current = artistName;
+      reportDJEvent(firstTrack, "artist_opened");
+    }
+  }, [firstTrack, artistName]);
   const albums = artist?.albums ?? [];
   const singles = artist?.singles ?? [];
   // «Встречается в» — релизы других исполнителей, где артист лишь участвует
@@ -76,16 +89,25 @@ export function ArtistPage() {
   };
 
   const musicTabs: TabItem<MusicTab>[] = [];
-  if (popularReleases.length) musicTabs.push({ id: "popular", label: "Популярные релизы", count: popularReleases.length });
+  if (popularReleases.length)
+    musicTabs.push({ id: "popular", label: "Популярные релизы", count: popularReleases.length });
   if (albums.length) musicTabs.push({ id: "albums", label: "Альбомы", count: albums.length });
-  if (singles.length) musicTabs.push({ id: "singles", label: "Синглы и EP", count: singles.length });
-  if (appearsOn.length) musicTabs.push({ id: "appears", label: "Встречается в", count: appearsOn.length });
+  if (singles.length)
+    musicTabs.push({ id: "singles", label: "Синглы и EP", count: singles.length });
+  if (appearsOn.length)
+    musicTabs.push({ id: "appears", label: "Встречается в", count: appearsOn.length });
 
   // Активная вкладка должна существовать: если выбранной категории нет (например,
   // у артиста только «встречается в»), берём первую доступную.
-  const activeTab = musicTabs.some((t) => t.id === tab) ? tab : musicTabs[0]?.id ?? "popular";
+  const activeTab = musicTabs.some((t) => t.id === tab) ? tab : (musicTabs[0]?.id ?? "popular");
   const visibleReleases =
-    activeTab === "albums" ? albums : activeTab === "singles" ? singles : activeTab === "appears" ? appearsOn : popularReleases;
+    activeTab === "albums"
+      ? albums
+      : activeTab === "singles"
+        ? singles
+        : activeTab === "appears"
+          ? appearsOn
+          : popularReleases;
 
   return (
     <div className="flex flex-col gap-8 py-2">
@@ -110,12 +132,16 @@ export function ArtistPage() {
         />
         <div className="flex min-w-0 flex-col items-center sm:items-start">
           <p className="text-sm font-medium uppercase tracking-wide text-slate-400">Исполнитель</p>
-          <h1 className="mt-1 max-w-full truncate text-3xl font-black text-white sm:text-5xl">{artistName}</h1>
+          <h1 className="mt-1 max-w-full truncate text-3xl font-black text-white sm:text-5xl">
+            {artistName}
+          </h1>
           <p className="mt-2 text-sm text-slate-400">
             {isFetching
               ? "Собираем страницу исполнителя…"
               : `${pluralWithCount(topTracks.length, "популярный трек", "популярных трека", "популярных треков")}${
-                  hasReleases ? ` · ${pluralWithCount(albums.length + singles.length, "релиз", "релиза", "релизов")}` : ""
+                  hasReleases
+                    ? ` · ${pluralWithCount(albums.length + singles.length, "релиз", "релиза", "релизов")}`
+                    : ""
                 }`}
           </p>
           <button
@@ -190,13 +216,7 @@ const KIND_LABEL: Record<ArtistRelease["kind"], string> = {
   ep: "EP",
 };
 
-function ReleaseCard({
-  release,
-  onOpen,
-}: {
-  release: ArtistRelease;
-  onOpen: () => void;
-}) {
+function ReleaseCard({ release, onOpen }: { release: ArtistRelease; onOpen: () => void }) {
   const meta = [release.year ? String(release.year) : null, KIND_LABEL[release.kind]]
     .filter(Boolean)
     .join(" · ");

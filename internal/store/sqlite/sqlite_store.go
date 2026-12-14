@@ -29,7 +29,7 @@ type Store struct {
 
 var _ store.Store = (*Store)(nil)
 
-const coreSchemaVersion = 7
+const coreSchemaVersion = 8
 
 // New подготавливает путь к БД в каталоге данных приложения.
 func New(appName string) (*Store, error) {
@@ -268,6 +268,9 @@ func (s *Store) migrate(ctx context.Context) error {
 		}
 	}
 
+	if err := migrateTrackMetadata(ctx, tx); err != nil {
+		return err
+	}
 	now := time.Now().UnixMilli()
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO schema_migrations(name, version, applied_at) VALUES ('core', ?, ?)
@@ -349,20 +352,26 @@ func (s *Store) FavoriteAdd(ctx context.Context, t domain.Track) error {
 	if s.db == nil {
 		return errors.New("sqlite store не инициализирован")
 	}
-	artistsJSON, err := json.Marshal(t.Artists)
-	if err != nil {
-		return err
-	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
+	if err = s.favoriteAddTx(ctx, tx, t); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+func (s *Store) favoriteAddTx(ctx context.Context, tx *sql.Tx, t domain.Track) error {
+	artistsJSON, err := json.Marshal(t.Artists)
+	if err != nil {
+		return err
+	}
 	result, err := tx.ExecContext(
 		ctx,
 		`INSERT INTO favorites
-		 (added_at, service, track_id, title, artists_json, album, duration_ms, artwork_url, external_url, playable_kind)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		 (added_at, service, track_id, title, artists_json, album, duration_ms, artwork_url, external_url, playable_kind, metadata_json)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT(service, track_id) DO NOTHING;`,
 		time.Now().UnixMilli(),
 		string(t.Service),
@@ -374,6 +383,7 @@ func (s *Store) FavoriteAdd(ctx context.Context, t domain.Track) error {
 		nullIfEmpty(t.ArtworkURL),
 		nullIfEmpty(t.ExternalURL),
 		string(t.PlayableKind),
+		metadataJSON(t),
 	)
 	if err != nil {
 		return err
@@ -386,9 +396,8 @@ func (s *Store) FavoriteAdd(ctx context.Context, t domain.Track) error {
 			return err
 		}
 	}
-	return tx.Commit()
+	return nil
 }
-
 func (s *Store) FavoriteRemove(ctx context.Context, service domain.ServiceID, trackID string) error {
 	if s.db == nil {
 		return errors.New("sqlite store не инициализирован")
@@ -398,7 +407,13 @@ func (s *Store) FavoriteRemove(ctx context.Context, service domain.ServiceID, tr
 		return err
 	}
 	defer tx.Rollback()
-	_, err = tx.ExecContext(
+	if err = s.favoriteRemoveTx(ctx, tx, service, trackID); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+func (s *Store) favoriteRemoveTx(ctx context.Context, tx *sql.Tx, service domain.ServiceID, trackID string) error {
+	_, err := tx.ExecContext(
 		ctx,
 		`DELETE FROM favorites WHERE service = ? AND track_id = ?;`,
 		string(service),
@@ -413,7 +428,7 @@ func (s *Store) FavoriteRemove(ctx context.Context, service domain.ServiceID, tr
 	if err = s.cloudOutboxEnqueueTx(ctx, tx, domain.Track{Service: service, ID: trackID}, "remove"); err != nil {
 		return err
 	}
-	return tx.Commit()
+	return nil
 }
 
 func (s *Store) FavoriteList(ctx context.Context) ([]domain.Track, error) {
@@ -421,7 +436,7 @@ func (s *Store) FavoriteList(ctx context.Context) ([]domain.Track, error) {
 		return nil, errors.New("sqlite store не инициализирован")
 	}
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT service, track_id, title, artists_json, album, duration_ms, artwork_url, external_url, playable_kind
+		SELECT service, track_id, title, artists_json, album, duration_ms, artwork_url, external_url, playable_kind, metadata_json
 		FROM favorites
 		ORDER BY added_at DESC;
 	`)
@@ -442,8 +457,9 @@ func (s *Store) FavoriteList(ctx context.Context) ([]domain.Track, error) {
 			artworkURL   sql.NullString
 			externalURL  sql.NullString
 			playableKind string
+			extraJSON    string
 		)
-		if err := rows.Scan(&service, &trackID, &title, &artistsJSON, &album, &durationMs, &artworkURL, &externalURL, &playableKind); err != nil {
+		if err := rows.Scan(&service, &trackID, &title, &artistsJSON, &album, &durationMs, &artworkURL, &externalURL, &playableKind, &extraJSON); err != nil {
 			return nil, err
 		}
 		var artists []string
@@ -460,6 +476,7 @@ func (s *Store) FavoriteList(ctx context.Context) ([]domain.Track, error) {
 			ExternalURL:  externalURL.String,
 			PlayableKind: domain.PlayableKind(playableKind),
 		})
+		applyTrackMetadata(&out[len(out)-1], extraJSON)
 	}
 	return out, rows.Err()
 }
@@ -750,8 +767,8 @@ func (s *Store) HistoryAdd(ctx context.Context, t domain.Track) error {
 	_, err = s.db.ExecContext(
 		ctx,
 		`INSERT INTO history
-		 (played_at, service, track_id, title, artists_json, album, duration_ms, artwork_url, external_url, playable_kind)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
+		 (played_at, service, track_id, title, artists_json, album, duration_ms, artwork_url, external_url, playable_kind, metadata_json)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
 		time.Now().UnixMilli(),
 		string(t.Service),
 		t.ID,
@@ -762,6 +779,7 @@ func (s *Store) HistoryAdd(ctx context.Context, t domain.Track) error {
 		nullIfEmpty(t.ArtworkURL),
 		nullIfEmpty(t.ExternalURL),
 		string(t.PlayableKind),
+		metadataJSON(t),
 	)
 	return err
 }
@@ -774,7 +792,7 @@ func (s *Store) HistoryList(ctx context.Context, limit int) ([]store.HistoryRow,
 		limit = 200
 	}
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT played_at, service, track_id, title, artists_json, album, duration_ms, artwork_url, external_url, playable_kind
+		SELECT played_at, service, track_id, title, artists_json, album, duration_ms, artwork_url, external_url, playable_kind, metadata_json
 		FROM history
 		ORDER BY played_at DESC
 		LIMIT ?;
@@ -797,8 +815,9 @@ func (s *Store) HistoryList(ctx context.Context, limit int) ([]store.HistoryRow,
 			artworkURL   sql.NullString
 			externalURL  sql.NullString
 			playableKind string
+			extraJSON    string
 		)
-		if err := rows.Scan(&playedAt, &service, &trackID, &title, &artistsJSON, &album, &durationMs, &artworkURL, &externalURL, &playableKind); err != nil {
+		if err := rows.Scan(&playedAt, &service, &trackID, &title, &artistsJSON, &album, &durationMs, &artworkURL, &externalURL, &playableKind, &extraJSON); err != nil {
 			return nil, err
 		}
 		var artists []string
@@ -817,6 +836,7 @@ func (s *Store) HistoryList(ctx context.Context, limit int) ([]store.HistoryRow,
 				PlayableKind: domain.PlayableKind(playableKind),
 			},
 		})
+		applyTrackMetadata(&out[len(out)-1].Track, extraJSON)
 	}
 	return out, rows.Err()
 }
@@ -1059,7 +1079,7 @@ func (s *Store) PlaylistTracks(ctx context.Context, playlistID string) ([]domain
 		return nil, errors.New("sqlite store не инициализирован")
 	}
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT service, track_id, title, artists_json, album, duration_ms, artwork_url, external_url, playable_kind
+		SELECT service, track_id, title, artists_json, album, duration_ms, artwork_url, external_url, playable_kind, metadata_json
 		FROM playlist_tracks
 		WHERE playlist_id = ?
 		ORDER BY added_at ASC;
@@ -1081,8 +1101,9 @@ func (s *Store) PlaylistTracks(ctx context.Context, playlistID string) ([]domain
 			artworkURL   sql.NullString
 			externalURL  sql.NullString
 			playableKind string
+			extraJSON    string
 		)
-		if err := rows.Scan(&service, &trackID, &title, &artistsJSON, &album, &durationMs, &artworkURL, &externalURL, &playableKind); err != nil {
+		if err := rows.Scan(&service, &trackID, &title, &artistsJSON, &album, &durationMs, &artworkURL, &externalURL, &playableKind, &extraJSON); err != nil {
 			return nil, err
 		}
 		var artists []string
@@ -1098,6 +1119,7 @@ func (s *Store) PlaylistTracks(ctx context.Context, playlistID string) ([]domain
 			ExternalURL:  externalURL.String,
 			PlayableKind: domain.PlayableKind(playableKind),
 		})
+		applyTrackMetadata(&out[len(out)-1], extraJSON)
 	}
 	return out, rows.Err()
 }
@@ -1113,8 +1135,8 @@ func (s *Store) PlaylistAddTrack(ctx context.Context, playlistID string, t domai
 	_, err = s.db.ExecContext(
 		ctx,
 		`INSERT INTO playlist_tracks
-		 (playlist_id, added_at, service, track_id, title, artists_json, album, duration_ms, artwork_url, external_url, playable_kind)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		 (playlist_id, added_at, service, track_id, title, artists_json, album, duration_ms, artwork_url, external_url, playable_kind, metadata_json)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT(playlist_id, service, track_id) DO NOTHING;`,
 		playlistID,
 		time.Now().UnixMilli(),
@@ -1127,6 +1149,7 @@ func (s *Store) PlaylistAddTrack(ctx context.Context, playlistID string, t domai
 		nullIfEmpty(t.ArtworkURL),
 		nullIfEmpty(t.ExternalURL),
 		string(t.PlayableKind),
+		metadataJSON(t),
 	)
 	return err
 }

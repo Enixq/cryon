@@ -28,6 +28,8 @@ func (w BehaviorWeights) Signal(e FeedbackEvent) float64 {
 		return w.Dislike
 	case FeedbackReplay:
 		return w.Replay
+	case FeedbackArtistOpened, FeedbackAlbumOpened:
+		return .1
 	case FeedbackCompleted:
 		if e.DurationMS > 0 && e.PlayedMS > 0 && float64(e.PlayedMS)/float64(e.DurationMS) >= w.CompletionFraction {
 			return w.Completion

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"sync"
 	"time"
 
 	"Cryon2/internal/domain"
@@ -168,8 +169,18 @@ type djToolResult struct {
 func (a *App) djTools(ctx context.Context, plan intelligence.SearchPlan, seed domain.Track, target int) []djToolResult {
 	start := time.Now()
 	batch, stop := context.WithTimeout(ctx, 8*time.Second)
-	defer stop()
 	ch := make(chan djToolResult, len(plan.Steps))
+	workersDone := make(chan struct{})
+	var workers sync.WaitGroup
+	defer func() {
+		stop()
+		wait := time.NewTimer(200 * time.Millisecond)
+		defer wait.Stop()
+		select {
+		case <-workersDone:
+		case <-wait.C:
+		}
+	}()
 	a.dj.Lock()
 	if a.dj.toolSlots == nil {
 		a.dj.toolSlots = make(chan struct{}, 8)
@@ -177,7 +188,9 @@ func (a *App) djTools(ctx context.Context, plan intelligence.SearchPlan, seed do
 	slots := a.dj.toolSlots
 	a.dj.Unlock()
 	for i, step := range plan.Steps {
+		workers.Add(1)
 		go func(i int, step intelligence.SearchStep) {
+			defer workers.Done()
 			defer a.recoverGoroutine("DJ tool")
 			select {
 			case slots <- struct{}{}:
@@ -193,6 +206,7 @@ func (a *App) djTools(ctx context.Context, plan intelligence.SearchPlan, seed do
 			ch <- djToolResult{index: i, tracks: tracks, err: err, elapsed: time.Since(start).Milliseconds(), origins: origins}
 		}(i, step)
 	}
+	go func() { workers.Wait(); close(workersDone) }()
 	rows := make([]djToolResult, len(plan.Steps))
 	complete := make([]bool, len(rows))
 	var grace <-chan time.Time
@@ -231,13 +245,16 @@ func (a *App) djTools(ctx context.Context, plan intelligence.SearchPlan, seed do
 			}
 			return rows
 		case <-batch.Done():
-			// Drain completed partial results without waiting for unfinished tools.
+			// Cancellation and a provider result can become ready together. Give
+			// already-completed fast adapters a short bounded handoff window;
+			// never wait for an adapter that ignores context.
+			drain := time.NewTimer(100 * time.Millisecond)
+			defer drain.Stop()
 			for {
 				select {
 				case row := <-ch:
 					rows[row.index] = row
-
-				default:
+				case <-drain.C:
 					return rows
 				}
 			}
@@ -247,11 +264,33 @@ func (a *App) djTools(ctx context.Context, plan intelligence.SearchPlan, seed do
 }
 
 func (a *App) coordinateDJ(ctx context.Context, cfg DJConfig, in intelligence.PlanningInput, req djRadioRequest, issued []domain.Track, director *djproviders.Director, d *DJDiagnostic) djOutput {
+	if req.Limit <= 0 {
+		req.Limit = 20
+	}
+	d.Requested = req.Limit
+	d.Seeds = append([]intelligence.TrackSummary{}, in.Taste.Positive...)
+	d.SeedArtists = append([]string{}, in.Taste.Artists...)
+	if d.Rejections == nil {
+		d.Rejections = map[string]int{}
+	}
 	if a.registry != nil {
 		ctx = recommendations.WithDJVersionResolution(ctx)
 	}
 	ctx = a.reco.AcquisitionContext(ctx, in.Scope.RequestID)
+	ctx = a.reco.DiscoveryContext(ctx)
 	plan := a.djStrategy(ctx, cfg, in, director, d)
+	// An optional model may add directions, but cannot remove the local
+	// profile searches or reduce their candidate budget.
+	localPlan := intelligence.PersonalSearch(in)
+	channels := map[intelligence.Channel]bool{}
+	steps := []intelligence.SearchStep{}
+	for _, s := range append(localPlan.Steps, plan.Steps...) {
+		if !channels[s.Channel] {
+			steps = append(steps, s)
+			channels[s.Channel] = true
+		}
+	}
+	plan.Steps = steps[:min(8, len(steps))]
 	output := djOutput{}
 	visited := map[intelligence.Channel]bool{}
 	pool := []domain.Track{}
@@ -282,10 +321,15 @@ func (a *App) coordinateDJ(ctx context.Context, cfg DJConfig, in intelligence.Pl
 			break
 		}
 		plan.Steps = steps
+		// Go owns the acquisition reserve even when a model proposes a smaller
+		// search plan. Optional strategy cannot shrink the local queue budget.
+		for i := range plan.Steps {
+			plan.Steps[i].Limit = min(100, max(plan.Steps[i].Limit, req.Limit*4/max(1, len(plan.Steps))))
+		}
 		d.Iteration = round + 1
 		d.Stage = "searching"
 		a.saveDJDiagnostic(ctx, *d)
-		results := a.djTools(ctx, plan, req.Track, min(12, req.Limit))
+		results := a.djTools(ctx, plan, req.Track, req.Limit)
 		for i, row := range results {
 			step := steps[i]
 			state := "ok"
@@ -326,8 +370,11 @@ func (a *App) coordinateDJ(ctx context.Context, cfg DJConfig, in intelligence.Pl
 			exclude = append(exclude, req.Track)
 		}
 		// Pool dedup preserves provenance across playable copies of a recording.
-		pool, provenance, origins = a.mergeDJPool(ctx, pool, exclude, provenance, origins)
+		pool, provenance, origins = a.mergeDJPool(ctx, pool, exclude, provenance, origins, min(600, max(80, req.Limit*8)))
 		d.Candidates = len(pool)
+		if a.reco.IndependentDiscovery() {
+			d.DiscoverySources = a.reco.DiscoveryDiagnostics(ctx)
+		}
 		d.Stage = "ranking"
 		a.saveDJDiagnostic(ctx, *d)
 		cs := []intelligence.Candidate{}
@@ -341,7 +388,11 @@ func (a *App) coordinateDJ(ctx context.Context, cfg DJConfig, in intelligence.Pl
 			cs = append(cs, intelligence.Candidate{CanonicalID: canonical, ID: fmt.Sprintf("c%d", i), Track: djSummary(t), Evidence: evidence[i], UnfamiliarArtist: unfamiliar[i], BaseRank: i + 1, Channels: provenance[djTrackID(t)], Origins: origins[djTrackID(t)]})
 		}
 		selection := intelligence.SelectionInput{Context: in, PoolID: djID(), Strategy: plan.Strategy, Candidates: cs}
-		ranked, tracks := a.reco.RankDJCandidates(ctx, selection, pool, min(20, req.Limit))
+		reserve := min(40, req.Limit*2)
+		ranked, tracks := a.reco.RankDJCandidates(ctx, selection, pool, reserve)
+		for reason, count := range ranked.Excluded {
+			d.Rejections[reason] = count
+		}
 		d.LocalAdmitted = len(ranked.Ranked)
 		d.Engine = "local"
 		d.AISelected = 0
@@ -362,7 +413,7 @@ func (a *App) coordinateDJ(ctx context.Context, cfg DJConfig, in intelligence.Pl
 			d.Searches[j].Accepted = count
 		}
 		d.Outcomes = append(d.Outcomes, intelligence.SearchOutcome{Iteration: round + 1, Found: len(pool), Accepted: len(tracks), Reason: "local ranking"})
-		if len(tracks) >= min(6, req.Limit) {
+		if len(tracks) >= reserve {
 			break
 		}
 	}

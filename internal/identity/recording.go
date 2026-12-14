@@ -12,6 +12,21 @@ import (
 // title alone is never evidence of a matching recording. Presentation suffixes
 // on video platforms are tolerated; recording variants are not interchangeable.
 func MatchRecording(anchor, found domain.Track) (float64, string) {
+	if !versionCompatible(anchor, found) {
+		return 0, "version_metadata_mismatch"
+	}
+	left, reason := matchRecordingDirection(anchor, found)
+	right, otherReason := matchRecordingDirection(found, anchor)
+	if right > left {
+		return right, otherReason
+	}
+	return left, reason
+}
+
+func matchRecordingDirection(anchor, found domain.Track) (float64, string) {
+	if anchor.ISRC != "" && found.ISRC != "" && !strings.EqualFold(strings.ReplaceAll(anchor.ISRC, "-", ""), strings.ReplaceAll(found.ISRC, "-", "")) {
+		return 0, "isrc_mismatch"
+	}
 	title := recordingTitle(anchor.Title)
 	otherTitle := found.Title
 	other := recordingTitle(found.Title)
@@ -49,10 +64,10 @@ func MatchRecording(anchor, found domain.Track) (float64, string) {
 	score := .90
 	if anchor.DurationMs > 0 && found.DurationMs > 0 {
 		difference := math.Abs(float64(anchor.DurationMs - found.DurationMs))
-		if difference > math.Max(8000, float64(anchor.DurationMs)*.04) {
+		if difference > math.Max(8000, float64(min(anchor.DurationMs, found.DurationMs))*.04) {
 			return 0, "duration_mismatch"
 		}
-		score += .07 * (1 - difference/math.Max(8000, float64(anchor.DurationMs)*.04))
+		score += .07 * (1 - difference/math.Max(8000, float64(min(anchor.DurationMs, found.DurationMs))*.04))
 	}
 	if anchor.Album != "" && found.Album != "" && Normalize(anchor.Album) == Normalize(found.Album) {
 		score += .03

@@ -42,8 +42,17 @@ type Client struct {
 
 // New создаёт бесключевой клиент Deezer.
 func New() *Client {
+	return NewWithHTTPClient(&http.Client{Timeout: 12 * time.Second})
+}
+
+// NewWithHTTPClient supports caller-owned transports and deterministic source
+// integration tests. A nil client uses the normal bounded HTTP client.
+func NewWithHTTPClient(client *http.Client) *Client {
+	if client == nil {
+		client = &http.Client{Timeout: 12 * time.Second}
+	}
 	return &Client{
-		httpClient: &http.Client{Timeout: 12 * time.Second},
+		httpClient: client,
 		baseURL:    apiBase,
 	}
 }

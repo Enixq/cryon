@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"Cryon2/internal/domain"
+	"Cryon2/internal/recommendations"
 	"Cryon2/internal/store"
 	"Cryon2/internal/update"
 )
@@ -31,6 +32,7 @@ func (a *App) APIHandler() http.Handler {
 	mux.HandleFunc("/v1/devices/discover", a.handleAPIDeviceDiscover)
 	mux.HandleFunc("/v1/devices/state", a.handleAPIDeviceState)
 	mux.HandleFunc("/v1/sources", a.handleAPISources)
+	mux.HandleFunc("/v1/music/sources", a.handleMusicSources)
 	mux.HandleFunc("/v1/accounts/vk/login", a.handleVKWebLogin)
 	mux.HandleFunc("/v1/accounts/vk/session", a.handleVKWebSession)
 	mux.HandleFunc("/v1/vk/stream", a.handleVKWebStream)
@@ -394,12 +396,12 @@ func (a *App) handleAPIRecommendations(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusMethodNotAllowed, "требуется GET")
 		return
 	}
-	tracks, err := a.ListRecommendations(apiLimit(r, 20))
+	tracks, err := a.listRecommendationsContext(r.Context(), apiLimit(r, 20))
 	if err != nil {
 		writeAPIAppError(w, err)
 		return
 	}
-	writeAPITracks(w, a.cachedRecommendationResult(r.Context(), "personal", tracks, apiLimit(r, 20)))
+	writeAPITracks(w, tracks)
 }
 
 func (a *App) handleAPIRecommendationByKind(w http.ResponseWriter, r *http.Request) {
@@ -414,6 +416,22 @@ func (a *App) handleAPIRecommendationByKind(w http.ResponseWriter, r *http.Reque
 		err    error
 	)
 	switch kind {
+	case "diagnostics":
+		if r.Method != http.MethodGet {
+			writeAPIError(w, 405, "требуется GET")
+			return
+		}
+		if a.reco == nil {
+			writeAPIError(w, 503, "рекомендации недоступны")
+			return
+		}
+		d, ok := a.reco.CollectionDiagnostic(r.Context(), recommendations.CollectionKind(r.URL.Query().Get("kind")))
+		if !ok {
+			writeAPIError(w, 404, "диагностика ещё не сформирована")
+			return
+		}
+		writeAPIJSON(w, 200, d)
+		return
 	case "compare":
 		if r.Method != http.MethodGet {
 			writeAPIError(w, 405, "требуется GET")
@@ -437,19 +455,19 @@ func (a *App) handleAPIRecommendationByKind(w http.ResponseWriter, r *http.Reque
 			writeAPIError(w, http.StatusMethodNotAllowed, "требуется GET")
 			return
 		}
-		tracks, err = a.ListDailyMix(limit)
+		tracks, err = a.listAutoMixContext(r.Context(), "daily", limit)
 	case "weekly-discoveries":
 		if r.Method != http.MethodGet {
 			writeAPIError(w, http.StatusMethodNotAllowed, "требуется GET")
 			return
 		}
-		tracks, err = a.ListWeeklyDiscoveries(limit)
+		tracks, err = a.listAutoMixContext(r.Context(), "weekly", limit)
 	case "new-releases":
 		if r.Method != http.MethodGet {
 			writeAPIError(w, http.StatusMethodNotAllowed, "требуется GET")
 			return
 		}
-		tracks, err = a.ListNewReleases(limit)
+		tracks, err = a.generateNewReleasesContext(r.Context(), limit)
 	case "related":
 		if r.Method != http.MethodPost {
 			writeAPIError(w, http.StatusMethodNotAllowed, "требуется POST")
@@ -484,7 +502,7 @@ func (a *App) handleAPIRecommendationByKind(w http.ResponseWriter, r *http.Reque
 		writeAPITracks(w, a.reco.Allowed(r.Context(), tracks))
 		return
 	}
-	writeAPITracks(w, a.cachedRecommendationResult(r.Context(), kind, tracks, limit))
+	writeAPITracks(w, tracks)
 }
 
 // Native notification actions use the same durable feedback and library as UI.
@@ -517,22 +535,7 @@ func (a *App) handleAPILibraryFeedback(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusBadRequest, "некорректная оценка")
 		return
 	}
-	if req.Score == 1 {
-		if err := a.AddFavorite(req.Track); err != nil {
-			writeAPIAppError(w, err)
-			return
-		}
-	} else {
-		if err := a.RemoveFavorite(string(req.Track.Service), req.Track.ID); err != nil {
-			writeAPIAppError(w, err)
-			return
-		}
-	}
-	artist := strings.Join(req.Track.Artists, ", ")
-	if len(req.Track.Artists) > 0 {
-		artist = req.Track.Artists[0]
-	}
-	state, err := a.SetRecoFeedback(artist, req.Track.Title, req.Score)
+	state, err := a.rateRecommendationContext(r.Context(), req.Track, req.Score)
 	if err != nil {
 		writeAPIAppError(w, err)
 		return

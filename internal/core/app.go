@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"hash/fnv"
 	"io"
@@ -82,10 +83,11 @@ type LocalAccount = store.Account
 // PlaybackPreferences are the user-facing rules for choosing among equivalent
 // recordings from different services.
 type PlaybackPreferences struct {
-	PreferLocal    bool           `json:"preferLocal"`
-	PreferExplicit bool           `json:"preferExplicit"`
-	OfficialOnly   bool           `json:"officialOnly"`
-	SourcePriority map[string]int `json:"sourcePriority"`
+	Versions       *identity.VersionPreferences `json:"versions,omitempty"`
+	PreferLocal    bool                         `json:"preferLocal"`
+	PreferExplicit bool                         `json:"preferExplicit"`
+	OfficialOnly   bool                         `json:"officialOnly"`
+	SourcePriority map[string]int               `json:"sourcePriority"`
 }
 
 // notifCounter обеспечивает уникальность id оповещений при генерации в один
@@ -207,6 +209,7 @@ func NewApp() *App {
 		service, ok := app.registry[domain.ServiceYandex].(*yandex.Service)
 		return ok && service.HasToken()
 	})
+	app.configureIndependentDiscovery()
 	return app
 }
 
@@ -879,6 +882,7 @@ func (a *App) searchInSourcesContext(parent context.Context, query string, sourc
 	}
 	var wg sync.WaitGroup
 	results := make(map[domain.ServiceID][]domain.Track, len(a.registry))
+	failures := make(map[domain.ServiceID]error)
 	var mu sync.Mutex
 
 	for id, svc := range a.registry {
@@ -898,11 +902,10 @@ func (a *App) searchInSourcesContext(parent context.Context, query string, sourc
 			defer cancel()
 			tracks, err := a.cachedSourceSearch(ctx, svc, query)
 			a.recordSourceResult(id, err)
-			if err != nil {
-				logging.L().Warn("поиск источника завершился ошибкой", "service", id, "err", err)
-				return
-			}
 			mu.Lock()
+			if err != nil {
+				failures[id] = err
+			}
 			results[id] = tracks
 			mu.Unlock()
 		}(id, svc)
@@ -926,7 +929,13 @@ func (a *App) searchInSourcesContext(parent context.Context, query string, sourc
 	for _, id := range order {
 		out = append(out, results[id]...)
 	}
-	return songSearchResults(out), nil
+	errs := []error{}
+	for _, id := range order {
+		if err := failures[id]; err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", id, err))
+		}
+	}
+	return songSearchResults(out), errors.Join(errs...)
 }
 
 func songSearchResults(tracks []domain.Track) []domain.Track {
@@ -1247,31 +1256,11 @@ func (a *App) getAudioStream(ctx context.Context, service string, trackID string
 }
 
 // AddFavorite добавляет трек в локальные избранные.
-func (a *App) AddFavorite(t domain.Track) error {
-	if a.store == nil {
-		return fmt.Errorf("хранилище недоступно")
-	}
-	if err := a.store.FavoriteAdd(a.ctx, t); err != nil {
-		return err
-	}
-	if a.ctx != nil {
-		a.platform.Emit(favoritesChangedEvent)
-	}
-	return nil
-}
+func (a *App) AddFavorite(t domain.Track) error { return a.changeFavorite(t, true) }
 
-// RemoveFavorite удаляет трек из избранных.
+// RemoveFavorite removes the favorite and records its behavior atomically.
 func (a *App) RemoveFavorite(service string, trackID string) error {
-	if a.store == nil {
-		return fmt.Errorf("хранилище недоступно")
-	}
-	if err := a.store.FavoriteRemove(a.ctx, domain.ServiceID(service), trackID); err != nil {
-		return err
-	}
-	if a.ctx != nil {
-		a.platform.Emit(favoritesChangedEvent)
-	}
-	return nil
+	return a.changeFavorite(domain.Track{Service: domain.ServiceID(service), ID: trackID}, false)
 }
 
 // ListFavorites возвращает избранные треки.
@@ -1381,20 +1370,27 @@ func (a *App) ClearNotifications() error {
 // оффлайн-фолбэк по любимым артистам). Пустой список — если данных о вкусах
 // ещё нет.
 func (a *App) ListRecommendations(limit int) ([]domain.Track, error) {
+	return a.listRecommendationsContext(a.ctx, limit)
+}
+func (a *App) listRecommendationsContext(parent context.Context, limit int) ([]domain.Track, error) {
+	if parent == nil {
+		parent = context.Background()
+	}
+	if err := parent.Err(); err != nil {
+		return nil, err
+	}
 	if a.reco == nil {
 		return []domain.Track{}, nil
 	}
 	if limit <= 0 {
 		limit = 20
 	}
-	ctx, cancel := context.WithTimeout(a.ctx, 12*time.Second)
-	defer cancel()
-	tracks, err := a.reco.Recommendations(ctx, min(80, max(limit, limit*2)))
+	tracks, err := a.reco.Recommendations(parent, limit)
 	if err != nil {
 		logging.L().Warn("рекомендации не удалось получить", "err", err)
-		return []domain.Track{}, nil
+		return nil, err
 	}
-	return a.reco.Rotate(a.ctx, tracks, limit), nil
+	return tracks, nil
 }
 
 // RecommendationsAvailable сообщает, доступен ли онлайн-движок (граф похожести).
@@ -1438,20 +1434,27 @@ func (a *App) LastFMConnected() bool {
 // "weekly" («Открытия недели»). Подборка стабильна в пределах суток/недели и
 // обновляется сама. Пустой список — если данных о вкусах ещё нет.
 func (a *App) ListAutoMix(kind string, limit int) ([]domain.Track, error) {
+	return a.listAutoMixContext(a.ctx, kind, limit)
+}
+func (a *App) listAutoMixContext(parent context.Context, kind string, limit int) ([]domain.Track, error) {
+	if parent == nil {
+		parent = context.Background()
+	}
+	if err := parent.Err(); err != nil {
+		return nil, err
+	}
 	if a.reco == nil {
 		return []domain.Track{}, nil
 	}
 	if limit <= 0 {
 		limit = 20
 	}
-	ctx, cancel := context.WithTimeout(a.ctx, 12*time.Second)
-	defer cancel()
-	tracks, err := a.reco.AutoMix(ctx, recommendations.MixKind(kind), min(80, max(limit, limit*2)))
+	tracks, err := a.reco.AutoMix(parent, recommendations.MixKind(kind), limit)
 	if err != nil {
 		logging.L().Warn("авто-подборку не удалось получить", "kind", kind, "err", err)
-		return []domain.Track{}, nil
+		return nil, err
 	}
-	return a.reco.Rotate(a.ctx, tracks, limit), nil
+	return tracks, nil
 }
 
 // ListDailyMix — авто-подборка «Микс дня» (стабильна в течение суток).
@@ -1529,88 +1532,7 @@ func (a *App) RecoFeedbackState() (map[string]int, error) {
 // (Engine.PersonalizeReleases): сверху релизы исполнителей, которых
 // пользователь слушает, дизлайкнутые исполнители исключаются. Содержимое при
 // этом не подменяется — радар остаётся фактическим списком новинок.
-func (a *App) ListNewReleases(limit int) ([]domain.Track, error) {
-	if a.reco == nil {
-		return []domain.Track{}, nil
-	}
-	if limit <= 0 {
-		limit = 40
-	}
-	limit = min(limit, 100)
-	parent := a.ctx
-	if parent == nil {
-		parent = context.Background()
-	}
-	ctx, cancel := context.WithTimeout(parent, 90*time.Second)
-	defer cancel()
-	seeds := a.reco.RadarSeeds(ctx, 16)
-	key := fmt.Sprintf("radar:v4:%s:%s:%d", time.Now().Format("2006-01-02"), seedSignature(seeds), limit)
-	if a.store != nil {
-		if raw, ok, _ := a.store.RecoCacheGet(ctx, key); ok {
-			var cached []domain.Track
-			if json.Unmarshal([]byte(raw), &cached) == nil {
-				return a.reco.PersonalizeReleases(ctx, domain.RecentTracks(cached, time.Now())), nil
-			}
-		}
-	}
-	var all []domain.Track
-	var mu sync.Mutex
-	var wg sync.WaitGroup
-	sem := make(chan struct{}, 4)
-	collect := func(tracks []domain.Track) {
-		mu.Lock()
-		all = append(all, domain.RecentTracks(tracks, time.Now())...)
-		mu.Unlock()
-	}
-	for _, service := range a.registry {
-		if len(seeds) > 0 {
-			seeder, ok := service.(domain.ArtistReleaser)
-			if !ok {
-				continue
-			}
-			for _, artist := range seeds {
-				wg.Add(1)
-				go func(seeder domain.ArtistReleaser, artist string) {
-					defer wg.Done()
-					sem <- struct{}{}
-					defer func() { <-sem }()
-					tracks, _ := seeder.ArtistNewReleases(ctx, artist, 6)
-					collect(tracks)
-				}(seeder, artist)
-			}
-		} else if provider, ok := service.(domain.NewReleaser); ok {
-			wg.Add(1)
-			go func(provider domain.NewReleaser) {
-				defer wg.Done()
-				tracks, _ := provider.NewReleases(ctx, limit)
-				collect(tracks)
-			}(provider)
-		}
-	}
-	wg.Add(1)
-	go func() { defer wg.Done(); collect(a.reco.RecentCatalogReleases(ctx, seeds, limit)) }()
-	wg.Wait()
-	sort.SliceStable(all, func(i, j int) bool { return all[i].ReleaseDate > all[j].ReleaseDate })
-	known := map[string]bool{}
-	out := []domain.Track{}
-	for _, t := range all {
-		key := domain.MusicKey(firstArtist(t)) + "|" + domain.MusicKey(t.Title)
-		if known[key] {
-			continue
-		}
-		known[key] = true
-		out = append(out, t)
-	}
-	out = a.reco.PersonalizeReleases(ctx, out)
-	if len(out) > limit {
-		out = out[:limit]
-	}
-	if a.store != nil && len(out) > 0 {
-		data, _ := json.Marshal(out)
-		_ = a.store.RecoCacheSet(ctx, key, string(data), time.Hour)
-	}
-	return out, nil
-}
+func (a *App) ListNewReleases(limit int) ([]domain.Track, error) { return a.generateNewReleases(limit) }
 
 // seedSignature — короткая устойчивая подпись набора затравок для ключа кэша
 // радара. Порядок затравок не важен (их всё равно пересортирует
@@ -1670,7 +1592,8 @@ func (a *App) SetSetting(key string, value string) error {
 }
 
 func defaultPlaybackPreferences() identity.Preferences {
-	return identity.Preferences{SourcePriority: map[domain.ServiceID]int{
+	v := identity.DefaultVersionPreferences()
+	return identity.Preferences{Versions: &v, SourcePriority: map[domain.ServiceID]int{
 		domain.ServiceVK:         0,
 		domain.ServiceLocal:      20,
 		domain.ServiceSoundCloud: 40,
@@ -1688,6 +1611,10 @@ func (a *App) playbackPreferences() identity.Preferences {
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	defaults.DisabledSources = map[domain.ServiceID]bool{}
+	for id, enabled := range a.djSourcePolicy(ctx).Enabled {
+		defaults.DisabledSources[id] = !enabled
+	}
 	value, found, err := a.store.SettingGet(ctx, keyPlaybackPreferences)
 	if err != nil || !found || strings.TrimSpace(value) == "" {
 		return defaults
@@ -1697,6 +1624,15 @@ func (a *App) playbackPreferences() identity.Preferences {
 		return defaults
 	}
 	defaults.PreferLocal = persisted.PreferLocal
+	defaults.PreferExplicit = persisted.PreferExplicit
+	defaults.OfficialOnly = persisted.OfficialOnly
+	if persisted.Versions != nil {
+		defaults.Versions = persisted.Versions
+	}
+	defaults.DisabledSources = map[domain.ServiceID]bool{}
+	for id, enabled := range a.djSourcePolicy(ctx).Enabled {
+		defaults.DisabledSources[id] = !enabled
+	}
 	for service, priority := range persisted.SourcePriority {
 		defaults.SourcePriority[domain.ServiceID(service)] = priority
 	}
@@ -1712,6 +1648,7 @@ func (a *App) GetPlaybackPreferences() PlaybackPreferences {
 		priorities[string(service)] = priority
 	}
 	return PlaybackPreferences{
+		Versions:       preferences.Versions,
 		PreferLocal:    preferences.PreferLocal,
 		PreferExplicit: preferences.PreferExplicit,
 		OfficialOnly:   preferences.OfficialOnly,
@@ -1724,6 +1661,12 @@ func (a *App) SetPlaybackPreferences(preferences PlaybackPreferences) error {
 	if a.store == nil {
 		return fmt.Errorf("хранилище недоступно")
 	}
+	if preferences.Versions != nil {
+		p := preferences.Versions
+		if p.ExplicitPolicy != "allow" && p.ExplicitPolicy != "avoid" && p.ExplicitPolicy != "only" {
+			return fmt.Errorf("некорректное правило Explicit")
+		}
+	}
 	payload, err := json.Marshal(preferences)
 	if err != nil {
 		return err
@@ -1732,7 +1675,13 @@ func (a *App) SetPlaybackPreferences(preferences PlaybackPreferences) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	return a.store.SettingSet(ctx, keyPlaybackPreferences, string(payload))
+	if err := a.store.SettingSet(ctx, keyPlaybackPreferences, string(payload)); err != nil {
+		return err
+	}
+	if a.reco != nil {
+		a.invalidateRecommendationSettings(ctx)
+	}
+	return nil
 }
 
 // --- Yandex Music: токен ---

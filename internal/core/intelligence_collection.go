@@ -101,7 +101,7 @@ func (a *App) handleDJCollection(w http.ResponseWriter, r *http.Request) {
 			writeAPIError(w, 429, "Предыдущая AI-подборка не завершилась. Проверьте модель и ключ; повторить можно через минуту")
 			return
 		}
-		req := djRadioRequest{Collection: true, SessionID: session.ID, Mode: intelligence.RadioInfinite, Limit: 40}
+		req := djRadioRequest{Collection: true, SessionID: session.ID, Mode: intelligence.RadioInfinite, Limit: 20}
 		if err := a.store.SettingSet(r.Context(), "intelligence.private.failedRevision", ""); err != nil {
 			writeAPIAppError(w, err)
 			return

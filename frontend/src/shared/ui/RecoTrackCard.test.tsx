@@ -16,6 +16,7 @@ const api = vi.hoisted(() => ({
     `${artist.trim()}|${title.trim()}`.toLowerCase(),
   recoFeedbackState: vi.fn(),
   setRecoFeedback: vi.fn(),
+ rateRecommendation: vi.fn(),
   // «Нравится» на карточке кладёт трек в избранное, снятие лайка — убирает
   // (см. useRecoFeedback). Без этих экспортов в моке путь лайка падал с
   // «No addFavorite export is defined on the mock».
@@ -72,16 +73,16 @@ describe("RecoTrackCard + useRecoFeedback", () => {
   });
 
   it("отправляет оценку «нравится» и подсвечивает кнопку", async () => {
-    api.setRecoFeedback.mockResolvedValue({ "aurora|nightfall": 1 });
+    api.rateRecommendation.mockResolvedValue({ "aurora|nightfall": 1 });
     renderCard();
 
     fireEvent.click(screen.getByRole("button", { name: "Нравится — больше такого" }));
 
     await waitFor(() =>
-      expect(api.setRecoFeedback).toHaveBeenCalledWith("Aurora", "Nightfall", 1),
+      expect(api.rateRecommendation).toHaveBeenCalledWith(track,1),
     );
     // Лайк одновременно сохраняет трек в избранное («Мне нравится»).
-    expect(api.addFavorite).toHaveBeenCalledWith(track);
+    expect(api.addFavorite).not.toHaveBeenCalled();
     // Кнопка становится нажатой, а подпись — про снятие оценки.
     expect(await screen.findByRole("button", { name: "Убрать «нравится»" })).toHaveAttribute(
       "aria-pressed",
@@ -91,14 +92,14 @@ describe("RecoTrackCard + useRecoFeedback", () => {
 
   it("повторный клик по той же кнопке снимает оценку", async () => {
     api.recoFeedbackState.mockResolvedValue({ "aurora|nightfall": -1 });
-    api.setRecoFeedback.mockResolvedValue({});
+    api.rateRecommendation.mockResolvedValue({});
     renderCard();
 
     const off = await screen.findByRole("button", { name: "Убрать «не нравится»" });
     fireEvent.click(off);
 
     await waitFor(() =>
-      expect(api.setRecoFeedback).toHaveBeenCalledWith("Aurora", "Nightfall", 0),
+      expect(api.rateRecommendation).toHaveBeenCalledWith(track,0),
     );
   });
 
