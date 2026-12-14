@@ -1,7 +1,8 @@
 # Ход аудита качества Cryon
 
-13–14 декабря 2026. Ветка: `codex/quality-audit-2026-12-13`.
-Исходный HEAD: `a38fa4ab4d4b12d6db20a13d910f3e2868e113ee`.
+13–14 декабря 2026. Текущая ветка: `codex/quality-audit-phase2`.
+Ниже сохранена история этапа 1 (`codex/quality-audit-2026-12-13`, исходный
+HEAD `a38fa4ab4d4b12d6db20a13d910f3e2868e113ee`); итог этапа 2 — в конце файла.
 
 ## Реализовано
 
@@ -28,7 +29,7 @@
 
 После последних Go stream-исправлений повторно собраны Windows EXE, обе Android AAR и ARM64 APK. Повторный полный Android-набор: 14 PASS / 1 optional soak SKIP; JUnit сохранён в build/quality-android-junit. Дополнительный smoke embedded Go/SQLite тоже PASS. Windows EXE подтверждён как Go 1.26.12; APK содержит arm64-v8a и отдельный applicationId. SHA-256 артефактов сохранены в build/quality-artifact-sha256.txt.
 
-## Оставшееся
+## Оставшееся после этапа 1 (история)
 
 - NOT VERIFIED: физический телефон/OEM Doze, многократная смена реальных сетей, многочасовые CPU/RAM/battery профили, clean install/upgrade пользовательских версий.
 - Live YouTube audio/seek запущены, но FAIL на TLS/upstream HTTP 500; это не засчитано как успешная интеграция. Системный proxy не изменил результат.
@@ -38,7 +39,7 @@
 Причины, измерения, список файлов, коммитов и инструкции:
 [QUALITY_AUDIT.md](QUALITY_AUDIT.md).
 
-## Этап 2 — в работе
+## Этап 2 — завершён доступный объём испытаний
 
 Исходный HEAD aa6d5c7, отдельная ветка codex/quality-audit-phase2.
 Коммиты этапа 1 проверены; сохранённые результаты не перезаписываются.
@@ -48,5 +49,13 @@ Go normal / vet / полный race PASS; frontend 153 PASS; Android итого�
 34 tests PASS (30 функциональных, 3 explicit optional skip и remux без входного файла).
 После неожиданного завершения Windows восстановлены прежняя тестовая библиотека
 и 3 записи истории. Прерванные хостом многочасовые запуски не засчитаны как 6 h.
-Новые Windows/UI запущены в 07:50, Android окончательного APK — 08:04;
-результаты 3 / 6 h пока не заявляются. Исходные журналы и неудачные попытки сохранены.
+Повторные Windows controller/mpv и Chromium UI завершили по 6 h: 2077 замен
+источника и 2137 UI-переходов соответственно, 0 page errors. Android окончательного
+APK завершил 6 h, 3961 history/resolve requests, 71 возврат WebView; queue ≤111,
+после STOP/GC queue=0, Go heap 1.39 MiB / 4 goroutines.
+Контрольные точки 1 / 3 / 6 h, график и очищенные CSV сохранены в docs/quality-phase2.
+Собраны Windows EXE и ARM64 APK; сборки и SHA256 перечислены в отдельном отчёте.
+Открытые риски: одиночный не объяснённый Cloud Previous, небольшой JS heap drift,
+live YouTube FAIL, отсутствие физических Android/OEM/Bluetooth/смены сетей.
+12 h и многочасовой полностью интегрированный Wails UI/backend не проверены.
+Исходные журналы и неудачные попытки сохранены; полной стабильности не заявляется.

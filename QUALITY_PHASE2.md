@@ -7,9 +7,11 @@
 
 ## Статус
 
-В работе, 14 декабря 2026. Контрольные точки первого часа достигнуты;
-шестичасовые прогоны ещё не завершены и не засчитаны. Один непрерывный прогон с контрольными точками
-1 / 3 / 6 часов; 12 часов — дополнительная проверка.
+14 декабря 2026. Завершены **три независимых непрерывных шестичасовых прогона**:
+Windows controller/mpv, Chromium UI и Android Media3.
+Подтверждены и исправлены 13 новых production-дефектов Q18–Q30.
+Контрольные точки 1 / 3 / 6 часов берутся внутри одного запуска.
+12 часов не выполнялись.
 Синтетические отказы и локальные потоки учитываются отдельно от реальных сервисов.
 
 ## Новые подтверждённые дефекты
@@ -50,10 +52,24 @@ soak на 24-й минуте возникла при замене mpv; необ�
 
 | Прогон | Что действительно проверяется | Статус |
 | --- | --- | --- |
-| Windows 6 h | Production Controller + реальные процессы mpv, MP3 SoundHelix, чередование локального файла/HTTP Range, каждые 10 с замена источника, volume/pause/seek/resume, HTTP 503 | Контрольная точка 1 h: 345 циклов / 194 HTTP requests, новый сбой не наблюдался; 3 / 6 h ещё не завершены |
-| Chromium UI 6 h | Собранный production frontend, многократная навигация и вкладки настроек, JS heap/DOM/listeners до/после контролируемого GC | Запущен около 01:55; browser fallback без Wails/Go backend; результат ещё не засчитан |
-| Android 6 h, промежуточный APK | Настоящие Media3 + Go/SQLite в отдельном APK, реальный сжатый MP3 через локальный HTTP, экран выключен, radio, queue, pause/seek/volume, Cloud 503, возврат WebView | Запущен в 02:23 на emulator-5554, commit cce5229; многочасовой результат пока не засчитан |
+| Windows 6 h, postrestart | Production Controller + реальные процессы mpv, MP3 SoundHelix, чередование локального файла/HTTP Range, каждые 10 с замена источника, volume/pause/seek/resume, HTTP 503 | **PASS**, 21600.36 s; 2077 замен источника / 1176 HTTP requests, exit 0 |
+| Chromium UI 6 h, postrestart | Собранный production frontend, многократная навигация и вкладки настроек, JS heap/DOM/listeners до/после контролируемого GC | **PASS поведения**, 21600.04 s; 2137 переходов / 0 page errors; browser fallback без Wails/Go backend. Небольшой дрейф heap разобран отдельно |
+| Android 6 h, промежуточный APK | Настоящие Media3 + Go/SQLite в отдельном APK, реальный сжатый MP3 через локальный HTTP, экран выключен, radio, queue, pause/seek/volume, Cloud 503, возврат WebView | Прерван host crash после 4530 s, **не PASS 6 h**; APK cce5229 |
 | Android 6 h, Cloud-исправления | Тот же сценарий, отдельный emulator-5556, дополнительно раздельные показатели дисковых кэшей | НЕ PASS: на 26-й минуте разорвался ADB transport, владелец UiAutomation погиб. На следующем возврате экрана harness получил timeout при playing=true; затем crashed instrumentation. Сырые журналы сохранены |
+| Android 6 h, окончательный APK | emulator-5558, все Q18–Q30; настоящий MP3/Media3, изолированные resolver/radio/Cloud API, Go/SQLite запущены | **PASS**, 21600 s + setup/cleanup (JUnit 21611.558 s); 3961 history/resolve requests, 71 foreground return, очередь не выше 111. После STOP/GC очередь 0, Go goroutines 4 |
+
+| Контрольная точка того же непрерывного запуска | 1 h | 3 h | 6 h |
+| --- | --- | --- | --- |
+| Windows, замены источника / HTTP requests | 348 / 196 | 1041 / 588 | 2077 / 1176 |
+| UI, переходы / page errors | 358 / 0 | 1071 / 0 | 2137 / 0 |
+| Android, history и resolve requests (каждый счётчик) | 661 | 1981 | 3961 |
+| Android, PSS KiB / queue | 184868 / 111 | 196382 / 111 | 198882 / 111 |
+
+Контрольные точки Windows/UI — первый sample после границы, с шагом около
+30 s. Максимальные промежутки между samples: Windows 34.92 s, UI 30.63 s,
+Android 30 s; многочасовых дыр в записи нет. Границы самого цикла измеряются
+монотонными часами, не временем на стене. Отказы Cloud/HTTP изолированы от
+операционной системы и не являются физической сменой сети.
 
 **Прерывание хоста:** после последней активности около 03:40 компьютер
 неожиданно завершил работу. Новый boot Windows — 07:24:36; зарегистрированы
@@ -68,7 +84,8 @@ Cryon не приписывается. Windows успел записать 6764.
 Окончательный Android 6 h запущен **08:04:06** на emulator-5558, Git `816318e`;
 APK SHA256 `D4D142BD0318CDDFD7BDE5D4F590B31E97A945E4EE09E4F9A4F5FB3B7E95C666`.
 Это APK с Q29 и Q30; отдельная ARM64 сборка без quality telemetry также собрана.
-Его завершение ещё не засчитано. Монитор: `android-latest-21600*`.
+Завершение подтверждено в 14:04:31: deviceExitCode=0 и instrumentationPassed=true.
+Монитор: `android-latest-21600*`.
 
 Отдельный smoke запуска instrumentation **внутри** Android через nohup прошёл
 60 s / 72.111 s с явным `adb -s emulator-5556 reconnect` посередине, PID приложения
@@ -80,6 +97,12 @@ radio API и Cloud transport обслуживает изолированный f
 не доказывают работу соответствующего внешнего сервиса: декодируется фрагмент
 SoundHelix MP3. Полный production маршрут каждого внешнего провайдера проверяется
 отдельно и ограничен доступностью сервиса/тестовых аккаунтов.
+WebView в Android endurance загружает production React playback engine в
+минимальном тестовом компоненте. Полный production интерфейс Android этим
+не проверяется. Полный React UI отдельно проверялся в Chromium.
+Шестичасовой UI run использовал ранее собранный `index-BcbSHsTc.js`;
+окончательная пересборка — `index-C1rRPGUE.js` (изменения native command ordering).
+Для свежего build выполнен отдельный UI smoke 63 s — PASS, без подмены им 6 h.
 
 Windows запуск, завершившийся ошибкой через 24 минуты, сохранён в
 `windows-failed-24min/`. Первый Android smoke 360 s упал из-за повторного запуска
@@ -127,6 +150,45 @@ process для каждого запуска. В первом fixture сохра
 Нельзя приписывать ему точную долю прежних +9861 KiB: старого heap snapshot нет,
 условия прогрева различались. Новый soak не удерживает JSON-запросы.
 Логи: `android-retained-300*`, `android-bounded-300*`.
+
+### Итоговые шестичасовые измерения
+
+График и очищенные от URL/путей/credentials числовые ряды сохранены в Git:
+[memory.png](docs/quality-phase2/memory.png), [metrics.json](docs/quality-phase2/metrics.json)
+и четыре CSV рядом с ними. Скрипт воспроизведения: `scripts/quality-summarize.py`.
+
+| Компонент | Наблюдение |
+| --- | --- |
+| Android Java used | На 1 / 3 / 6 h: 11.69 / 12.44 / 8.81 MiB; после STOP/GC 5.08 MiB |
+| Android native allocated | На 1 / 3 / 6 h: 27.17 / 27.42 / 27.43 MiB; после STOP/GC 22.04 MiB |
+| Android Go heap / goroutines | На 1 / 3 / 6 h: 1.65 / 1.76 / 1.81 MiB, 12 / 12 / 12; после STOP/GC 1.39 MiB / 4. Кратковременный peak heap 5.82 MiB и 36 goroutines, без накопления |
+| Android основной процесс PSS | 111.04 MiB в начале; 194.22 MiB перед остановкой, 188.98 MiB после STOP/GC. Thread count 42 → 64 → 53. Возврата всего PSS к исходной базе нет |
+| Android mapped code | До первого WebView code category 20704 KiB, после release 75844 KiB. Это существенная часть остаточного PSS; allocator counters и PSS не складываются |
+| Media3 disk cache | Уже содержал 148.62 MiB от прежних тестов; достиг и удерживал 256 MiB. Максимум 268435065 bytes при лимите 268435456. Это диск, не RAM |
+| Go stream cache / WebView profile | 0 / 4.23 MiB на диске в конце. Нулевой Go cache ожидаем: endurance resolver fixture обходит Go stream download |
+| Windows Go controller | Heap peak 3.32 MiB, после release/GC 1.17 MiB, 4 goroutines. RSS median 12.50 MiB, max 19.79 MiB; private median 58.93 MiB; threads обычно 16, handles около 243 |
+| Windows текущий mpv | RSS median 50.04 MiB, max 59.24 MiB. Резкие падения — sampling во время замены процесса, не освобождение одного постоянно живущего decoder |
+| Chromium JS heap | Final after GC 8.25 MiB; documents=1. На одном экране playlists после прогрева 794 nodes, listeners возвращаются к 287 (краткие checkpoints 353) |
+
+**Оставшийся дрейф UI:** на одном и том же playlists route медиана after-GC
+heap по часовым корзинам 1–2 / 3–4 / 5–6 h: 7.92 / 8.11 / 8.25 MiB.
+DOM не накапливается, но небольшое увеличение heap остаётся. Без снимков
+удерживающих объектов нельзя отделить кэш/JIT браузера от небольшой утечки.
+Поведенческий шестичасовой PASS не объявляется доказательством отсутствия утечек.
+Android общий PSS также не вернулся к исходному; стабильные Java/native/Go
+ряды не доказывают точное владение всеми оставшимися страницами.
+
+Средняя доля **одного ядра** по CPU time / elapsed: Windows Go host 4.44%,
+Android основной процесс вместе с HTTP fixture 12.40%, Chromium renderer 2.67%.
+Нагрузки различаются; это не сравнение скорости платформ. Windows decoder CPU,
+отдельные renderer процессы Android WebView и расход батареи физического
+телефона этим не измерены. Общая память всего приложения не равна одному PSS.
+
+Разделение компонентов выполнено настолько, насколько позволяют метрики:
+Go — runtime counters; Java/native — allocator counters; WebView — mapped-code
+categories и профиль на диске; React — отдельный Chromium JS/DOM run; audio
+cache — отдельные каталоги. **Точное разделение RAM Media3 / React в Android /
+изображений / отдельных WebView renderer процессов остаётся NOT VERIFIED.**
 
 ## Реальные источники
 
@@ -184,10 +246,42 @@ ID сменился, состояние осталось idle/autoPlay=true. Т�
 ## Ограничения среды
 
 Android API 35 — эмулятор, физический телефон не подключён.
-Перезапуск пользовательского Windows и отключение питания не выполняются;
-аварийное завершение будет проверяться на отдельных тестовых процессах и БД.
+Управляемые перезапуск Windows и отключение питания не инициировались.
+Фактическое неожиданное завершение хоста отражено отдельно; восстановление
+проверено только на изолированных тестовых данных эмулятора и отдельных БД.
 Пользовательские аккаунты, базы и действующие серверы не изменяются.
 Физические Wi-Fi → mobile data, Bluetooth/headphones/noisy event, входящий
-звонок, OEM ограничения, настоящее отключение питания и перезапуск Windows
+звонок, OEM ограничения и управляемые физические power-cycle/restart сценарии
 остаются NOT VERIFIED. Полноценный многочасовой Wails UI + backend также
 не заменяется независимыми controller и Chromium прогонами.
+
+## Сборки и сохранность результата
+
+Все изменения локальные, в `codex/quality-audit-phase2`, от `aa6d5c7`.
+Повторные Go normal/vet/race проверили Q30; Android `34 tests` и длительный
+APK включают Q29/Q30. Frontend финально пересобран, короткий UI smoke PASS;
+Windows Wails EXE и ARM64 APK собраны из текущих production sources.
+Подтверждённых новых source-изменений после начала окончательного Android
+soak не было. В отчёте различаются версия длительной UI сборки и свежий build.
+
+Артефакты находятся локально:
+- `build/quality-phase2/Cryon2-phase2-final-windows-amd64.exe`;
+- `build/quality-phase2/Cryon2-phase2-final-android-arm64.apk`;
+- `build/quality-phase2/Cryon2-phase2-latest-emulator.apk` и test APK.
+
+Размеры, SHA256 и область проверки: [artifacts.json](docs/quality-phase2/artifacts.json).
+Повторная чистая упаковка ARM64 APK уменьшила файл 119971911 → 63888765 bytes:
+инкрементальный ZIP содержал старые неактивные записи. Проверены одинаковые
+SHA256 шести code entries (DEX, libgojni.so и foreground JS) до/после упаковки;
+это уменьшение файла сборки, не заявление об ускорении приложения. Прежний APK
+и `android-fresh-package-content-proof.json` сохранены локально.
+ARM64 APK — отдельный debug package `ru.cryon.app.yandextest`, без quality
+телеметрии. Это сборка для проверки, физический телефон ею не тестировался.
+Release, push и развёртывание не выполнялись. По завершении собственный
+эмулятор остановлен; пользовательские аккаунты и серверы не изменялись.
+
+Критерии оцениваются независимо: корректность подтверждена перечисленными
+регрессиями; устойчивость — поведением измеренных компонентов за 6 h;
+производительность — текущими counters и задержками без заявления об ускорении.
+Одиночный Cloud Previous, остаточный дрейф heap и недоступные интеграции
+не скрыты успешными повторными тестами.

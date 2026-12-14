@@ -1,0 +1,686 @@
+{
+  "requestedSeconds": 21600,
+  "units": "Bytes unless explicitly named Kb; charts use MiB",
+  "scope": {
+    "windows": "Production controller and mpv, not full Wails UI",
+    "android": "Emulator Media3, Go/SQLite active; fixture resolver/radio/Cloud",
+    "ui": "Production frontend with browser fallback data, without native backend"
+  },
+  "windows": {
+    "completed": true,
+    "maxObservedActiveSeconds": 21600.3001711,
+    "completionSample": {
+      "stage": "completed",
+      "elapsedSeconds": 21600.3001711,
+      "cycles": 2077,
+      "heapAllocBytes": 2580552,
+      "goroutines": 4,
+      "numGC": 772,
+      "pauseTotalNs": 36583400,
+      "requests": 1176
+    },
+    "result": {
+      "exitCode": 0,
+      "startUtc": "2026-12-14T00:50:07.6342044Z",
+      "endUtc": "2026-12-14T06:50:19.6206745Z",
+      "seconds": 21600,
+      "head": "dc37b092f910423078bcabddab93b5f694e3b70d"
+    },
+    "checkpoints": {
+      "1": {
+        "stage": "playing",
+        "elapsedSeconds": 3619.5597371,
+        "cycles": 348,
+        "heapAllocBytes": 2730512,
+        "goroutines": 4,
+        "numGC": 123,
+        "pauseTotalNs": 6331100,
+        "requests": 196
+      },
+      "3": {
+        "stage": "playing",
+        "elapsedSeconds": 10827.151407,
+        "cycles": 1041,
+        "heapAllocBytes": 2946792,
+        "goroutines": 4,
+        "numGC": 379,
+        "pauseTotalNs": 16398000,
+        "requests": 588
+      },
+      "6": {
+        "stage": "completed",
+        "elapsedSeconds": 21600.3001711,
+        "cycles": 2077,
+        "heapAllocBytes": 2580552,
+        "goroutines": 4,
+        "numGC": 772,
+        "pauseTotalNs": 36583400,
+        "requests": 1176
+      }
+    },
+    "measured": {
+      "heapAllocBytes": {
+        "first": 1271920,
+        "last": 1225248,
+        "minimum": 1205488,
+        "median": 2695724.0,
+        "maximum": 3484088
+      },
+      "goroutines": {
+        "first": 3,
+        "last": 4,
+        "minimum": 3,
+        "median": 4.0,
+        "maximum": 4
+      }
+    },
+    "maxSamplingGapSeconds": 34.919867400000044
+  },
+  "android": {
+    "completed": true,
+    "maxObservedActiveSeconds": 21600,
+    "completionSample": {
+      "stage": "completed",
+      "elapsedSeconds": 21600,
+      "pssKb": 198882,
+      "javaUsedBytes": 9234144,
+      "nativeAllocatedBytes": 28758928,
+      "threads": 64,
+      "processCpuMs": 2737642,
+      "historyRequests": 3961,
+      "resolveRequests": 3961,
+      "retainedFixtureRequests": 0,
+      "queueSize": 111,
+      "cacheBytes": 268440104,
+      "media3CacheBytes": 268416000,
+      "goStreamCacheBytes": 0,
+      "webViewProfileBytes": 4439261,
+      "goHeapAllocBytes": 1894912,
+      "goGoroutines": 12,
+      "goNumGC": 290,
+      "goPauseTotalNs": 322106200
+    },
+    "result": {
+      "startUtc": "2026-12-14T01:04:06.7180726Z",
+      "deviceExitCode": 0,
+      "detached": true,
+      "endUtc": "2026-12-14T07:04:31.2658099Z",
+      "instrumentationPassed": true,
+      "head": "dc37b092f910423078bcabddab93b5f694e3b70d",
+      "seconds": 21600
+    },
+    "checkpoints": {
+      "1": {
+        "stage": "playing",
+        "elapsedSeconds": 3600,
+        "pssKb": 184868,
+        "javaUsedBytes": 12257360,
+        "nativeAllocatedBytes": 28493120,
+        "threads": 60,
+        "processCpuMs": 449254,
+        "historyRequests": 661,
+        "resolveRequests": 661,
+        "retainedFixtureRequests": 0,
+        "queueSize": 111,
+        "cacheBytes": 240338445,
+        "media3CacheBytes": 240314341,
+        "goStreamCacheBytes": 0,
+        "webViewProfileBytes": 4413641,
+        "goHeapAllocBytes": 1731416,
+        "goGoroutines": 12,
+        "goNumGC": 64,
+        "goPauseTotalNs": 60274900
+      },
+      "3": {
+        "stage": "playing",
+        "elapsedSeconds": 10800,
+        "pssKb": 196382,
+        "javaUsedBytes": 13043776,
+        "nativeAllocatedBytes": 28752592,
+        "threads": 63,
+        "processCpuMs": 1354961,
+        "historyRequests": 1981,
+        "resolveRequests": 1981,
+        "retainedFixtureRequests": 0,
+        "queueSize": 111,
+        "cacheBytes": 268327019,
+        "media3CacheBytes": 268302915,
+        "goStreamCacheBytes": 0,
+        "webViewProfileBytes": 4423889,
+        "goHeapAllocBytes": 1849128,
+        "goGoroutines": 12,
+        "goNumGC": 163,
+        "goPauseTotalNs": 159179300
+      },
+      "6": {
+        "stage": "completed",
+        "elapsedSeconds": 21600,
+        "pssKb": 198882,
+        "javaUsedBytes": 9234144,
+        "nativeAllocatedBytes": 28758928,
+        "threads": 64,
+        "processCpuMs": 2737642,
+        "historyRequests": 3961,
+        "resolveRequests": 3961,
+        "retainedFixtureRequests": 0,
+        "queueSize": 111,
+        "cacheBytes": 268440104,
+        "media3CacheBytes": 268416000,
+        "goStreamCacheBytes": 0,
+        "webViewProfileBytes": 4439261,
+        "goHeapAllocBytes": 1894912,
+        "goGoroutines": 12,
+        "goNumGC": 290,
+        "goPauseTotalNs": 322106200
+      }
+    },
+    "measured": {
+      "pssKb": {
+        "first": 113704,
+        "last": 193518,
+        "minimum": 113704,
+        "median": 193921.5,
+        "maximum": 203654
+      },
+      "javaUsedBytes": {
+        "first": 12229952,
+        "last": 5330592,
+        "minimum": 5330592,
+        "median": 11172624.0,
+        "maximum": 17184864
+      },
+      "nativeAllocatedBytes": {
+        "first": 24871808,
+        "last": 23113056,
+        "minimum": 21913728,
+        "median": 28728112.0,
+        "maximum": 29190624
+      },
+      "goHeapAllocBytes": {
+        "first": 1336904,
+        "last": 1461016,
+        "minimum": 1336904,
+        "median": 2121236.0,
+        "maximum": 6103776
+      },
+      "goGoroutines": {
+        "first": 12,
+        "last": 4,
+        "minimum": 4,
+        "median": 12.0,
+        "maximum": 36
+      },
+      "threads": {
+        "first": 42,
+        "last": 53,
+        "minimum": 42,
+        "median": 62.0,
+        "maximum": 65
+      },
+      "queueSize": {
+        "first": 10,
+        "last": 0,
+        "minimum": 0,
+        "median": 111.0,
+        "maximum": 111
+      },
+      "media3CacheBytes": {
+        "first": 155834341,
+        "last": 268416000,
+        "minimum": 155834341,
+        "median": 268416000.0,
+        "maximum": 268435065
+      }
+    },
+    "maxSamplingGapSeconds": 30
+  },
+  "ui": {
+    "completed": true,
+    "maxObservedActiveSeconds": 21600.0369508,
+    "completionSample": {
+      "stage": "completed-after-gc",
+      "elapsedSeconds": 21600.0369508,
+      "cycles": 2137,
+      "route": "#/search",
+      "pageErrors": 0,
+      "jsHeapBytes": 8655712,
+      "documents": 1,
+      "nodes": 702,
+      "listeners": 272,
+      "ScriptDuration": 148.892689,
+      "TaskDuration": 307.720991,
+      "ProcessTime": 578.50997
+    },
+    "result": {
+      "exitCode": 0,
+      "runName": "postrestart",
+      "seconds": 21600,
+      "endUtc": "2026-12-14T06:50:20.0829657Z"
+    },
+    "checkpoints": {
+      "1": {
+        "stage": "after-gc",
+        "elapsedSeconds": 3605.3791441000003,
+        "cycles": 358,
+        "route": "#/",
+        "pageErrors": 0,
+        "jsHeapBytes": 8105584,
+        "documents": 1,
+        "nodes": 1419,
+        "listeners": 299,
+        "ScriptDuration": 26.122559,
+        "TaskDuration": 53.207333,
+        "ProcessTime": 101.671501
+      },
+      "3": {
+        "stage": "after-gc",
+        "elapsedSeconds": 10809.2033765,
+        "cycles": 1071,
+        "route": "#/settings",
+        "pageErrors": 0,
+        "jsHeapBytes": 8478152,
+        "documents": 1,
+        "nodes": 1100,
+        "listeners": 313,
+        "ScriptDuration": 75.444818,
+        "TaskDuration": 154.840364,
+        "ProcessTime": 292.509597
+      },
+      "6": {
+        "stage": "completed-after-gc",
+        "elapsedSeconds": 21600.0369508,
+        "cycles": 2137,
+        "route": "#/search",
+        "pageErrors": 0,
+        "jsHeapBytes": 8655712,
+        "documents": 1,
+        "nodes": 702,
+        "listeners": 272,
+        "ScriptDuration": 148.892689,
+        "TaskDuration": 307.720991,
+        "ProcessTime": 578.50997
+      }
+    },
+    "measured": {
+      "jsHeapBytes": {
+        "first": 6042452,
+        "last": 8655712,
+        "minimum": 6042452,
+        "median": 8734226.0,
+        "maximum": 14877552
+      }
+    },
+    "maxSamplingGapSeconds": 30.62756210000225
+  },
+  "windowsProcesses": {
+    "hostRSSBytes": {
+      "first": 13676544,
+      "last": 13221888,
+      "minimum": 5402624,
+      "median": 13103104,
+      "maximum": 20746240
+    },
+    "mpvRSSBytes": {
+      "first": 52584448,
+      "last": 51695616,
+      "minimum": 3366912,
+      "median": 52467712.0,
+      "maximum": 62115840
+    },
+    "hostPrivateBytes": {
+      "first": 52322304,
+      "last": 62382080,
+      "minimum": 52322304,
+      "median": 61796352,
+      "maximum": 63389696
+    },
+    "hostThreads": {
+      "first": 7,
+      "last": 16,
+      "minimum": 7,
+      "median": 16,
+      "maximum": 17
+    },
+    "hostHandles": {
+      "first": 161,
+      "last": 243,
+      "minimum": 161,
+      "median": 243,
+      "maximum": 248
+    }
+  },
+  "componentCPU": {
+    "windowsHost": {
+      "cpuSeconds": 957.6875,
+      "observedSeconds": 21581.477346,
+      "percentOfOneCore": 4.437543754053991
+    },
+    "androidProcessIncludingFixture": {
+      "cpuSeconds": 2679.152,
+      "observedSeconds": 21600,
+      "percentOfOneCore": 12.403481481481482
+    },
+    "chromiumRenderer": {
+      "cpuSeconds": 577.4048779999999,
+      "observedSeconds": 21600.0037601,
+      "percentOfOneCore": 2.6731702661394663
+    }
+  },
+  "uiAfterGCByRoute": {
+    "#/": {
+      "first": 7164844,
+      "last": 8731948,
+      "minimum": 7164844,
+      "median": 8566208.0,
+      "maximum": 9131320
+    },
+    "#/favorites": {
+      "first": 7147568,
+      "last": 8684720,
+      "minimum": 7147568,
+      "median": 8524026.0,
+      "maximum": 8972220
+    },
+    "#/history": {
+      "first": 6986420,
+      "last": 8640744,
+      "minimum": 6986420,
+      "median": 8461188,
+      "maximum": 9050296
+    },
+    "#/library": {
+      "first": 6738972,
+      "last": 8740252,
+      "minimum": 6738972,
+      "median": 8570588,
+      "maximum": 9149944
+    },
+    "#/playlists": {
+      "first": 6494796,
+      "last": 8672492,
+      "minimum": 6494796,
+      "median": 8488614.0,
+      "maximum": 9069868
+    },
+    "#/search": {
+      "first": 7009864,
+      "last": 8655712,
+      "minimum": 7009864,
+      "median": 8458570.0,
+      "maximum": 8910000
+    },
+    "#/settings": {
+      "first": 6042452,
+      "last": 8659544,
+      "minimum": 6042452,
+      "median": 8490608,
+      "maximum": 9055328
+    }
+  },
+  "fixtureRetention": {
+    "retained": [
+      {
+        "stage": "playing",
+        "elapsedSeconds": 0,
+        "pssKb": 71554,
+        "javaUsedBytes": 5207552,
+        "nativeAllocatedBytes": 16670976,
+        "threads": 35,
+        "retainedFixtureRequests": 2,
+        "queueSize": 10
+      },
+      {
+        "stage": "playing",
+        "elapsedSeconds": 30,
+        "pssKb": 77798,
+        "javaUsedBytes": 7819152,
+        "nativeAllocatedBytes": 16672752,
+        "threads": 34,
+        "retainedFixtureRequests": 8,
+        "queueSize": 34
+      },
+      {
+        "stage": "playing",
+        "elapsedSeconds": 60,
+        "pssKb": 79839,
+        "javaUsedBytes": 9467920,
+        "nativeAllocatedBytes": 16707056,
+        "threads": 36,
+        "retainedFixtureRequests": 16,
+        "queueSize": 66
+      },
+      {
+        "stage": "playing",
+        "elapsedSeconds": 90,
+        "pssKb": 78803,
+        "javaUsedBytes": 7829232,
+        "nativeAllocatedBytes": 16676448,
+        "threads": 36,
+        "retainedFixtureRequests": 24,
+        "queueSize": 98
+      },
+      {
+        "stage": "playing",
+        "elapsedSeconds": 120,
+        "pssKb": 82091,
+        "javaUsedBytes": 11749584,
+        "nativeAllocatedBytes": 16738048,
+        "threads": 36,
+        "retainedFixtureRequests": 31,
+        "queueSize": 111
+      },
+      {
+        "stage": "playing",
+        "elapsedSeconds": 150,
+        "pssKb": 83187,
+        "javaUsedBytes": 12756912,
+        "nativeAllocatedBytes": 16721136,
+        "threads": 36,
+        "retainedFixtureRequests": 39,
+        "queueSize": 110
+      },
+      {
+        "stage": "playing",
+        "elapsedSeconds": 180,
+        "pssKb": 82719,
+        "javaUsedBytes": 11962288,
+        "nativeAllocatedBytes": 16724992,
+        "threads": 36,
+        "retainedFixtureRequests": 46,
+        "queueSize": 110
+      },
+      {
+        "stage": "playing",
+        "elapsedSeconds": 210,
+        "pssKb": 87894,
+        "javaUsedBytes": 18307856,
+        "nativeAllocatedBytes": 16817680,
+        "threads": 36,
+        "retainedFixtureRequests": 53,
+        "queueSize": 110
+      },
+      {
+        "stage": "playing",
+        "elapsedSeconds": 240,
+        "pssKb": 84364,
+        "javaUsedBytes": 13239952,
+        "nativeAllocatedBytes": 16737504,
+        "threads": 37,
+        "retainedFixtureRequests": 61,
+        "queueSize": 108
+      },
+      {
+        "stage": "playing",
+        "elapsedSeconds": 270,
+        "pssKb": 90564,
+        "javaUsedBytes": 21105424,
+        "nativeAllocatedBytes": 16856736,
+        "threads": 37,
+        "retainedFixtureRequests": 68,
+        "queueSize": 108
+      },
+      {
+        "stage": "completed",
+        "elapsedSeconds": 300,
+        "pssKb": 85848,
+        "javaUsedBytes": 14993328,
+        "nativeAllocatedBytes": 16760400,
+        "threads": 36,
+        "retainedFixtureRequests": 75,
+        "queueSize": 109
+      },
+      {
+        "stage": "released-retaining-fixture-after-gc",
+        "elapsedSeconds": 300,
+        "pssKb": 82671,
+        "javaUsedBytes": 10913872,
+        "nativeAllocatedBytes": 16444656,
+        "threads": 29,
+        "retainedFixtureRequests": 75,
+        "queueSize": 0
+      },
+      {
+        "stage": "released-cleared-fixture-after-gc",
+        "elapsedSeconds": 300,
+        "pssKb": 75679,
+        "javaUsedBytes": 3749968,
+        "nativeAllocatedBytes": 16443648,
+        "threads": 29,
+        "retainedFixtureRequests": 0,
+        "queueSize": 0
+      }
+    ],
+    "bounded": [
+      {
+        "stage": "playing",
+        "elapsedSeconds": 0,
+        "pssKb": 80228,
+        "javaUsedBytes": 11945360,
+        "nativeAllocatedBytes": 17908976,
+        "threads": 35,
+        "retainedFixtureRequests": 0,
+        "queueSize": 10
+      },
+      {
+        "stage": "playing",
+        "elapsedSeconds": 30,
+        "pssKb": 77519,
+        "javaUsedBytes": 6256544,
+        "nativeAllocatedBytes": 16755424,
+        "threads": 36,
+        "retainedFixtureRequests": 0,
+        "queueSize": 38
+      },
+      {
+        "stage": "playing",
+        "elapsedSeconds": 60,
+        "pssKb": 77444,
+        "javaUsedBytes": 5543552,
+        "nativeAllocatedBytes": 16747296,
+        "threads": 36,
+        "retainedFixtureRequests": 0,
+        "queueSize": 70
+      },
+      {
+        "stage": "playing",
+        "elapsedSeconds": 90,
+        "pssKb": 81409,
+        "javaUsedBytes": 9435616,
+        "nativeAllocatedBytes": 16829360,
+        "threads": 35,
+        "retainedFixtureRequests": 0,
+        "queueSize": 98
+      },
+      {
+        "stage": "playing",
+        "elapsedSeconds": 120,
+        "pssKb": 81813,
+        "javaUsedBytes": 9714144,
+        "nativeAllocatedBytes": 16836656,
+        "threads": 35,
+        "retainedFixtureRequests": 0,
+        "queueSize": 111
+      },
+      {
+        "stage": "playing",
+        "elapsedSeconds": 150,
+        "pssKb": 82321,
+        "javaUsedBytes": 9984000,
+        "nativeAllocatedBytes": 16819120,
+        "threads": 35,
+        "retainedFixtureRequests": 0,
+        "queueSize": 110
+      },
+      {
+        "stage": "playing",
+        "elapsedSeconds": 180,
+        "pssKb": 80743,
+        "javaUsedBytes": 8300736,
+        "nativeAllocatedBytes": 16827232,
+        "threads": 35,
+        "retainedFixtureRequests": 0,
+        "queueSize": 110
+      },
+      {
+        "stage": "playing",
+        "elapsedSeconds": 210,
+        "pssKb": 82575,
+        "javaUsedBytes": 10324448,
+        "nativeAllocatedBytes": 16861264,
+        "threads": 35,
+        "retainedFixtureRequests": 0,
+        "queueSize": 110
+      },
+      {
+        "stage": "playing",
+        "elapsedSeconds": 240,
+        "pssKb": 81463,
+        "javaUsedBytes": 8886464,
+        "nativeAllocatedBytes": 16836160,
+        "threads": 35,
+        "retainedFixtureRequests": 0,
+        "queueSize": 109
+      },
+      {
+        "stage": "playing",
+        "elapsedSeconds": 270,
+        "pssKb": 82383,
+        "javaUsedBytes": 9857216,
+        "nativeAllocatedBytes": 16843232,
+        "threads": 35,
+        "retainedFixtureRequests": 0,
+        "queueSize": 111
+      },
+      {
+        "stage": "completed",
+        "elapsedSeconds": 300,
+        "pssKb": 79243,
+        "javaUsedBytes": 5920480,
+        "nativeAllocatedBytes": 16812896,
+        "threads": 35,
+        "retainedFixtureRequests": 0,
+        "queueSize": 111
+      },
+      {
+        "stage": "released-retaining-fixture-after-gc",
+        "elapsedSeconds": 300,
+        "pssKb": 77865,
+        "javaUsedBytes": 4250080,
+        "nativeAllocatedBytes": 16483968,
+        "threads": 28,
+        "retainedFixtureRequests": 0,
+        "queueSize": 0
+      },
+      {
+        "stage": "released-cleared-fixture-after-gc",
+        "elapsedSeconds": 300,
+        "pssKb": 77849,
+        "javaUsedBytes": 4233696,
+        "nativeAllocatedBytes": 16483488,
+        "threads": 28,
+        "retainedFixtureRequests": 0,
+        "queueSize": 0
+      }
+    ]
+  }
+}

@@ -1,0 +1,37 @@
+{
+  "enduranceHarnessCommit": "816318e",
+  "releasePublished": false,
+  "builds": [
+    {
+      "scope": "Wails executable, built from current source; full GUI six-hour run not performed",
+      "sha256": "52D95430B6C61CA3B35B913CEF2E1CACF8412DA931FCD02734451908D796AEA8",
+      "name": "Cryon2-phase2-final-windows-amd64.exe",
+      "bytes": 33016832,
+      "platform": "windows/amd64"
+    },
+    {
+      "scope": "Debug audit package ru.cryon.app.yandextest; no quality telemetry; built, not physically tested",
+      "sha256": "B715643B6D9E1DF17AFCE2F75B9E1DC9B766EACD4603DB18F04400651A841C83",
+      "name": "Cryon2-phase2-final-android-arm64.apk",
+      "bytes": 63888765,
+      "platform": "android/arm64-v8a"
+    },
+    {
+      "scope": "Debug audit package with Go quality counters; actual six-hour endurance run",
+      "sha256": "D4D142BD0318CDDFD7BDE5D4F590B31E97A945E4EE09E4F9A4F5FB3B7E95C666",
+      "name": "Cryon2-phase2-latest-emulator.apk",
+      "bytes": 121465996,
+      "platform": "android/x86_64"
+    },
+    {
+      "scope": "Runner used in the completed six-hour run",
+      "sha256": "3EBDCF580BEDEAF270C1E9DADD15B644E84121105AD95A48AF7D12D9AA1B2759",
+      "name": "Cryon2-phase2-latest-emulator-androidTest.apk",
+      "bytes": 465437,
+      "platform": "android/instrumentation"
+    }
+  ],
+  "productionFixCommit": "5c76a96",
+  "lanFixCommit": "b287f86",
+  "sourceBase": "aa6d5c7"
+}

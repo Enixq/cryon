@@ -118,7 +118,8 @@ def main():
         reported_pass = result.get("instrumentationPassed") if name == "android" else result.get("exitCode") == 0
         summary[name] = dict(completed=bool(completed and completed["elapsedSeconds"] >= seconds and reported_pass),
                              maxObservedActiveSeconds=max(numbers(active, "elapsedSeconds"), default=0),
-                             completionSample=completed, result=result, checkpoints=checkpoints(active),
+                             completionSample=completed, result=result,
+                             checkpoints=checkpoints([r for r in active if name != "ui" or "gc" in r["stage"]]),
                              measured={k: describe(numbers(rows, k)) for k in ("pssKb", "javaUsedBytes", "nativeAllocatedBytes", "goHeapAllocBytes", "goGoroutines", "heapAllocBytes", "goroutines", "jsHeapBytes", "threads", "queueSize", "media3CacheBytes") if numbers(rows, k)},
                              maxSamplingGapSeconds=max((b["elapsedSeconds"] - a["elapsedSeconds"] for a, b in zip(active, active[1:])), default=0))
         save_csv(output / f"{name}.csv", rows)
