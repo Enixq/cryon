@@ -17,6 +17,64 @@ import (
 	"time"
 )
 
+func TestLiveMPVSwitchLatency(t *testing.T) {
+	if os.Getenv("CRYON_SWITCH_TIMING") != "1" {
+		t.Skip("explicit isolated decoder timing probe")
+	}
+	music := os.Getenv("CRYON_SOAK_MUSIC")
+	if _, err := os.Stat(music); err != nil {
+		t.Fatal(err)
+	}
+	output, err := os.OpenFile(os.Getenv("CRYON_SWITCH_TIMING_OUTPUT"), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer output.Close()
+	config := t.TempDir()
+	if err := os.WriteFile(filepath.Join(config, "mpv.conf"), []byte("ao=null\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("MPV_HOME", config)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "audio/mpeg")
+		http.ServeFile(w, r, music)
+	}))
+	defer server.Close()
+	c := New(os.Getenv("CRYON_MPV_PATH"))
+	defer c.Shutdown()
+	if err := c.SetVolume(0); err != nil {
+		t.Fatal(err)
+	}
+	for cycle := 0; cycle < 20; cycle++ {
+		kind, source := "file", music
+		if cycle%2 == 1 {
+			kind, source = "loopback HTTP Range", server.URL+"/music.mp3"
+		}
+		begin := time.Now()
+		if err := c.Play(fmt.Sprintf("timing-%d", cycle), source); err != nil {
+			t.Fatal(err)
+		}
+		for {
+			state := c.Status()
+			if state.State == "error" {
+				t.Fatalf("cycle %d: %+v", cycle, state)
+			}
+			if state.PositionS > .1 {
+				break
+			}
+			if time.Since(begin) > 20*time.Second {
+				t.Fatalf("no decoded audio progress: %+v", state)
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		if err := json.NewEncoder(output).Encode(map[string]any{
+			"cycle": cycle, "source": kind, "progressBeyond100msAfterPlayMs": float64(time.Since(begin).Microseconds()) / 1000,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 // TestLiveMPVExtendedSoak exercises the production controller and real decoder.
 // It measures the Go host; the desktop WebView is a separate measurement.
 func TestLiveMPVExtendedSoak(t *testing.T) {

@@ -8,7 +8,9 @@ test("records memory during repeated production UI navigation after warmup", asy
   test.skip(seconds < 60 || seconds > 43200, "Explicit 60..43200 second UI audit");
   test.setTimeout((seconds + 120) * 1000);
   mkdirSync("output/playwright", { recursive: true });
-  const output = join("output/playwright", `quality-phase2-memory-${seconds}.jsonl`);
+  const runName = process.env.CRYON_UI_RUN_NAME || "";
+  expect(runName).toMatch(/^[a-z0-9-]*$/);
+  const output = join("output/playwright", `quality-phase2-memory-${seconds}${runName ? `-${runName}` : ""}.jsonl`);
   expect(existsSync(output), "Preserve the previous audit before restarting").toBe(false);
   closeSync(openSync(output, "wx"));
   const errors: string[] = [];

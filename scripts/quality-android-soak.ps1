@@ -1,6 +1,7 @@
 param(
     [ValidateRange(60,43200)][int]$Seconds = 21600,
     [switch]$AttachExisting,
+    [switch]$Detached,
     [string]$Serial = 'emulator-5554',
     [ValidatePattern('^[a-z0-9-]+$')][string]$RunName = 'android'
 )
@@ -20,6 +21,40 @@ foreach ($path in $(if ($AttachExisting) { @($result) } else { @($memory,$metric
     if (Test-Path -LiteralPath $path) { throw "Preserve the previous run before restarting: $path" }
 }
 $begin = [DateTime]::UtcNow
+if ($Detached) {
+    if ($AttachExisting) { throw 'Detached runs use their device-side completion file, not a host process id' }
+    # Keep Android's instrumentation owner alive through a temporary ADB transport
+    # loss. A foreground adb shell otherwise takes UiAutomation down with it.
+    $devicePrefix = "/data/local/tmp/cryon-$RunName-$Seconds"
+    $deviceScript = "$devicePrefix.sh"
+    $deviceLog = "$devicePrefix.log"
+    $deviceExit = "$devicePrefix.exit"
+    $localScript = Join-Path $output "$RunName-$Seconds-device.sh"
+    $exists = & $adb -s $Serial shell "test -e $deviceScript -o -e $deviceLog -o -e $deviceExit && echo exists"
+    if ($exists -match 'exists') { throw 'Preserve the previous device-side run before restarting' }
+    $body = "am instrument -r -w -e class ru.cryon.app.BackgroundPlaybackTest#extendedMixedPlaybackSoak -e cryonExtendedSoakSeconds $Seconds -e cryonMusicFile /data/local/tmp/cryon-phase2-music.mp3 -e timeout_msec 46800000 $package.test/androidx.test.runner.AndroidJUnitRunner >$deviceLog 2>&1`nstatus=`$?`nprintf '%s' `"`$status`" >$deviceExit`n"
+    [IO.File]::WriteAllText($localScript, $body, [Text.UTF8Encoding]::new($false))
+    & $adb -s $Serial push $localScript $deviceScript *> $null
+    if ($LASTEXITCODE -ne 0) { throw 'Failed to install the isolated device-side runner' }
+    & $adb -s $Serial shell "nohup sh $deviceScript >$devicePrefix-launch.log 2>&1 </dev/null &"
+    if ($LASTEXITCODE -ne 0) { throw 'Failed to launch the device-side runner' }
+    @{startUtc=$begin.ToString('o');seconds=$Seconds;head=(& git -C $root rev-parse HEAD);serial=$Serial;detached=$true;deviceScript=$deviceScript} | ConvertTo-Json | Set-Content -LiteralPath $manifest -Encoding utf8
+    $exitText = ''
+    while ($exitText -notmatch '^\d+$') {
+        $live = (@(& $adb -s $Serial shell pidof $package 2>$null) -join '').Trim()
+        $info = if ($live) { (& $adb -s $Serial shell dumpsys meminfo $live 2>$null) -join "`n" } else { 'process absent or ADB unavailable' }
+        $cpu = (& $adb -s $Serial shell dumpsys cpuinfo 2>$null) | Select-String -SimpleMatch $package
+        @{elapsedSeconds=([DateTime]::UtcNow-$begin).TotalSeconds;pid=$live;meminfo=$info;cpu=($cpu -join "`n")} | ConvertTo-Json -Compress | Add-Content -LiteralPath $metrics -Encoding utf8
+        & $adb -s $Serial pull $remote $memory *> $null
+        $exitText = (@(& $adb -s $Serial shell "cat $deviceExit 2>/dev/null" 2>$null) -join '').Trim()
+        if ($exitText -notmatch '^\d+$') { Start-Sleep -Seconds 30 }
+    }
+    & $adb -s $Serial pull $deviceLog $stdout *> $null
+    & $adb -s $Serial pull $remote $memory *> $null
+    $raw = Get-Content -LiteralPath $stdout -Raw
+    @{startUtc=$begin.ToString('o');endUtc=[DateTime]::UtcNow.ToString('o');seconds=$Seconds;deviceExitCode=[int]$exitText;instrumentationPassed=($raw -match 'OK \(1 test\)' -and $raw -notmatch 'FAILURES!!!|INSTRUMENTATION_FAILED');head=(& git -C $root rev-parse HEAD);detached=$true} | ConvertTo-Json | Set-Content -LiteralPath $result -Encoding utf8
+    exit
+}
 $arguments = @('-s',$Serial,'shell','am','instrument','-r','-w','-e','class','ru.cryon.app.BackgroundPlaybackTest#extendedMixedPlaybackSoak','-e','cryonExtendedSoakSeconds',[string]$Seconds,'-e','cryonMusicFile','/data/local/tmp/cryon-phase2-music.mp3','-e','timeout_msec','46800000',"$package.test/androidx.test.runner.AndroidJUnitRunner")
 if ($AttachExisting) {
     $start = Get-Content -LiteralPath $manifest -Raw | ConvertFrom-Json

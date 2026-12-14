@@ -1,11 +1,14 @@
-param([ValidateRange(60,43200)][int]$Seconds = 21600)
+param(
+    [ValidateRange(60,43200)][int]$Seconds = 21600,
+    [ValidatePattern('^[a-z0-9-]+$')][string]$RunName = 'windows'
+)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $output = Join-Path $root 'build\quality-phase2'
 $binary = Join-Path $output 'windows-soak.test.exe'
-$memory = Join-Path $output "windows-$Seconds-memory.jsonl"
-$processMetrics = Join-Path $output "windows-$Seconds-processes.jsonl"
-$result = Join-Path $output "windows-$Seconds-result.json"
+$memory = Join-Path $output "$RunName-$Seconds-memory.jsonl"
+$processMetrics = Join-Path $output "$RunName-$Seconds-processes.jsonl"
+$result = Join-Path $output "$RunName-$Seconds-result.json"
 foreach ($path in @($memory,$processMetrics,$result)) {
     if (Test-Path -LiteralPath $path) { throw "Preserve the previous run before restarting: $path" }
 }
@@ -14,8 +17,8 @@ $env:CRYON_SOAK_MUSIC = Join-Path $output 'SoundHelix-Song-1.mp3'
 $env:CRYON_SOAK_OUTPUT = $memory
 $env:CRYON_MPV_PATH = 'C:\Program Files\MPV Player\mpv.exe'
 $begin = [DateTime]::UtcNow
-$process = Start-Process -FilePath $binary -ArgumentList '-test.run=^TestLiveMPVExtendedSoak$','-test.v','-test.timeout=13h' -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $output "windows-$Seconds.out.log") -RedirectStandardError (Join-Path $output "windows-$Seconds.err.log")
-@{startUtc=$begin.ToString('o');pid=$process.Id;seconds=$Seconds;head=(& git -C $root rev-parse HEAD)} | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $output "windows-$Seconds-start.json") -Encoding utf8
+$process = Start-Process -FilePath $binary -ArgumentList '-test.run=^TestLiveMPVExtendedSoak$','-test.v','-test.timeout=13h' -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $output "$RunName-$Seconds.out.log") -RedirectStandardError (Join-Path $output "$RunName-$Seconds.err.log")
+@{startUtc=$begin.ToString('o');pid=$process.Id;seconds=$Seconds;head=(& git -C $root rev-parse HEAD);binarySHA256=(Get-FileHash $binary -Algorithm SHA256).Hash} | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $output "$RunName-$Seconds-start.json") -Encoding utf8
 while (-not $process.HasExited) {
     $snapshot = @()
     $ids = @($process.Id)
