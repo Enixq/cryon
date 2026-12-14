@@ -107,7 +107,7 @@ class BackgroundPlaybackTest {
         }
         command(CryonPlaybackService.ACTION_PLAY) {
             putExtra(CryonPlaybackService.EXTRA_TRACK_ID, tracks.getJSONObject(0).getString("id"))
-            putExtra(CryonPlaybackService.EXTRA_STREAM_URL, fixture.base + "/stream/first")
+            putExtra(CryonPlaybackService.EXTRA_STREAM_URL, fixture.stream("first"))
             putExtra(CryonPlaybackService.EXTRA_AUTO_PLAY, true)
         }
         if (awaitPlaying) waitFor { state().optBoolean("playing") }
@@ -150,7 +150,7 @@ class BackgroundPlaybackTest {
                 }
                 command(CryonPlaybackService.ACTION_PLAY) {
                     putExtra(CryonPlaybackService.EXTRA_TRACK_ID, fixture.track(1).getString("id"))
-                    putExtra(CryonPlaybackService.EXTRA_STREAM_URL, fixture.base + "/stream/second")
+                    putExtra(CryonPlaybackService.EXTRA_STREAM_URL, fixture.stream("second"))
                     putExtra(CryonPlaybackService.EXTRA_AUTO_PLAY, true)
                 }
                 waitFor { (state().optJSONArray("queue")?.length() ?: 0) >= 6 }
@@ -383,7 +383,7 @@ class BackgroundPlaybackTest {
             waitFor { fixture.resolveRequests.get() > beforeResolve }
             command(CryonPlaybackService.ACTION_PLAY) {
                 putExtra(CryonPlaybackService.EXTRA_TRACK_ID, fixture.id(2))
-                putExtra(CryonPlaybackService.EXTRA_STREAM_URL, fixture.base + "/stream/user-selected")
+                putExtra(CryonPlaybackService.EXTRA_STREAM_URL, fixture.stream("user-selected"))
                 putExtra(CryonPlaybackService.EXTRA_AUTO_PLAY, true)
             }
             waitFor { fixture.cloudAcks.containsKey("cancelled-handoff") }
@@ -479,9 +479,22 @@ class BackgroundPlaybackTest {
     }
 
     @Test fun screenOffRadioSoak() {
-        val seconds = InstrumentationRegistry.getArguments().getString("cryonSoakSeconds")?.toIntOrNull() ?: 0
+        val args = InstrumentationRegistry.getArguments()
+        val seconds = args.getString("cryonSoakSeconds")?.toIntOrNull() ?: 0
         org.junit.Assume.assumeTrue("Set cryonSoakSeconds=60..3600 for the explicit stability run", seconds in 60..3600)
-        Fixture(1).use { fixture ->
+        val retain = args.getString("cryonRetainFixtureRequests") == "1"
+        val output = java.io.File(context.getExternalFilesDir(null), "quality-phase2-retention-${if (retain) "retained" else "bounded"}-$seconds.jsonl")
+        check(!output.exists()) { "Preserve the previous retention measurement: $output" }
+        Fixture(1, recordRequests = retain).use { fixture ->
+            fun sample(stage: String, elapsed: Long) {
+                val jvm = Runtime.getRuntime()
+                output.appendText(JSONObject().put("stage", stage).put("elapsedSeconds", elapsed)
+                    .put("pssKb", android.os.Debug.getPss()).put("javaUsedBytes", jvm.totalMemory() - jvm.freeMemory())
+                    .put("nativeAllocatedBytes", android.os.Debug.getNativeHeapAllocatedSize())
+                    .put("threads", Thread.getAllStackTraces().size)
+                    .put("retainedFixtureRequests", fixture.radioInputs.size + fixture.djInputs.size + fixture.djEvents.size)
+                    .put("queueSize", state().optJSONArray("queue")?.length() ?: 0).toString() + "\n")
+            }
             try {
                 start(fixture, JSONArray().put(fixture.track(0)).put(fixture.track(1)), true)
                 instrumentation.uiAutomation.executeShellCommand("input keyevent 223").close()
@@ -490,7 +503,9 @@ class BackgroundPlaybackTest {
                 val initialThreads = Thread.getAllStackTraces().size
                 var peakPss = initialPss
                 val played = mutableSetOf<String>()
-                val end = SystemClock.elapsedRealtime() + seconds * 1000L
+                val begin = SystemClock.elapsedRealtime()
+                val end = begin + seconds * 1000L
+                var nextSample = 0L
                 var unexpectedPauses = 0
                 while (SystemClock.elapsedRealtime() < end) {
                     val observed = state()
@@ -498,6 +513,8 @@ class BackgroundPlaybackTest {
                     if (!observed.optBoolean("playing") && !observed.optBoolean("autoPlay")) unexpectedPauses++
                     played.add(observed.optString("trackId"))
                     peakPss = maxOf(peakPss, android.os.Debug.getPss())
+                    val elapsed = (SystemClock.elapsedRealtime() - begin) / 1000
+                    if (elapsed >= nextSample) { sample("playing", elapsed); nextSample += 30 }
                     Thread.sleep(500)
                 }
                 val metrics = JSONObject().put("seconds", seconds).put("uniqueTracks", played.count { it.isNotBlank() })
@@ -506,6 +523,15 @@ class BackgroundPlaybackTest {
                     .put("threadsStart", initialThreads).put("threadsEnd", Thread.getAllStackTraces().size)
                 android.util.Log.i("CryonQualitySoak", metrics.toString())
                 check(unexpectedPauses == 0 && played.size >= seconds / 3) { "Playback degraded: $metrics" }
+                sample("completed", seconds.toLong())
+                instrumentation.runOnMainSync { context.stopService(Intent(context, CryonPlaybackService::class.java)) }
+                waitFor { CryonPlaybackService.latestState.isBlank() }
+                Thread.sleep(1000)
+                Runtime.getRuntime().gc(); Thread.sleep(2000)
+                sample("released-retaining-fixture-after-gc", seconds.toLong())
+                fixture.radioInputs.clear(); fixture.djInputs.clear(); fixture.djEvents.clear()
+                Runtime.getRuntime().gc(); Thread.sleep(2000)
+                sample("released-cleared-fixture-after-gc", seconds.toLong())
             } finally {
                 instrumentation.uiAutomation.executeShellCommand("input keyevent 224").close()
                 command(CryonPlaybackService.ACTION_STOP)
@@ -527,7 +553,7 @@ class BackgroundPlaybackTest {
                 command(CryonPlaybackService.ACTION_QUEUE) { putExtra(CryonPlaybackService.EXTRA_QUEUE, JSONObject().put("queue", tracks).put("currentIndex", 0).put("serverBaseUrl", fixture.base).toString()) }
                 command(CryonPlaybackService.ACTION_PLAY) {
                     putExtra(CryonPlaybackService.EXTRA_TRACK_ID, fixture.id(0))
-                    putExtra(CryonPlaybackService.EXTRA_STREAM_URL, fixture.base + "/stream/first")
+                    putExtra(CryonPlaybackService.EXTRA_STREAM_URL, fixture.stream("first"))
                     putExtra(CryonPlaybackService.EXTRA_AUTO_PLAY, true)
                 }
                 waitFor { state().optBoolean("playing") }
@@ -583,6 +609,20 @@ class BackgroundPlaybackTest {
                     .put("currentIndex", 0).put("radio", false).put("serverBaseUrl", fixture.base).toString())
             }
             waitFor { state().optBoolean("playing") && state().optString("trackId") == fixture.id(0) }
+        }
+    }
+
+    @Test fun explicitlySelectedSourceCanResumeAfterItsStreamRecovers() {
+        Fixture(30).use { fixture ->
+            fixture.streamOnline = false
+            start(fixture, JSONArray().put(fixture.track(0).put("forcedSource", true)), false, awaitPlaying = false)
+            waitFor(20_000) { state().optString("state") == CryonPlaybackService.STATE_ERROR && !state().optBoolean("autoPlay") }
+            fixture.streamOnline = true
+            command(CryonPlaybackService.ACTION_RESUME)
+            waitFor { state().optBoolean("playing") && state().optString("trackId") == fixture.id(0) }
+            check(fixture.resolveRequests.get() > 0 && fixture.fallbackRequests.get() == 0) {
+                "Retry did not refresh the explicitly selected provider"
+            }
         }
     }
 
@@ -890,7 +930,9 @@ class BackgroundPlaybackTest {
     private class Fixture(private val durationSeconds: Int = 2, private val recordRequests: Boolean = true, private val compressedMusic: ByteArray? = null) : AutoCloseable {
         private val socket = ServerSocket(0)
         private val executor = Executors.newCachedThreadPool()
+        private val instance = java.util.UUID.randomUUID().toString()
         val base = "http://127.0.0.1:${socket.localPort}"
+        fun stream(name: String) = "$base/stream/$instance/$name"
         val relatedRequests = AtomicInteger()
         val releaseRequests = AtomicInteger()
         val historyRequests = AtomicInteger()
@@ -922,6 +964,7 @@ class BackgroundPlaybackTest {
             executor.execute {
                 while (!socket.isClosed) {
                     val peer = runCatching { socket.accept() }.getOrNull() ?: break
+                    try {
                     executor.execute {
                         runCatching { peer.use {
                             val input = peer.getInputStream().buffered()
@@ -991,12 +1034,17 @@ class BackgroundPlaybackTest {
                             }
                         } }
                     }
+                    } catch (closed: java.util.concurrent.RejectedExecutionException) {
+                        peer.close()
+                        if (!executor.isShutdown) throw closed
+                        break
+                    }
                 }
             }
         }
         // Every fixture models a separate library. IDs must not collide with
         // the player's recent-radio exclusion list from earlier test cases.
-        fun id(index: Int) = "youtube:test-${socket.localPort}-$index"
+        fun id(index: Int) = "youtube:test-$instance-$index"
         val radioInputs = java.util.concurrent.CopyOnWriteArrayList<JSONObject>()
         @Volatile var intelligenceEnabled = false
         val djInputs = java.util.concurrent.CopyOnWriteArrayList<JSONObject>()

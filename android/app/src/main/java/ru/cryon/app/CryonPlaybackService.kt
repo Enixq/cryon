@@ -782,8 +782,11 @@ class CryonPlaybackService : MediaSessionService() {
         recoveryPlayedMs = 0L
         val token = transportGeneration
         recovering = true
+        // An explicitly selected source (and a local file) cannot switch to an
+        // alternate provider. Refresh its own URL instead of rejecting retry.
+        val refreshOriginal = spec.optBoolean("forcedSource") || spec.optString("source") == "local"
         worker.execute {
-            val result = runCatching { resolveItem(spec, true) }
+            val result = runCatching { resolveItem(spec, fallbackOnly = !refreshOriginal) }
             progressHandler.post {
                 if (token != transportGeneration) return@post
                 recovering = false
