@@ -75,17 +75,20 @@ func validSyncEvent(e event) bool {
 		}
 		var row struct {
 			Event struct {
-				Name       string    `json:"name"`
-				ID         string    `json:"id"`
-				SessionID  string    `json:"session_id"`
-				PlanID     string    `json:"plan_id"`
-				TrackID    string    `json:"track_id"`
-				Kind       string    `json:"kind"`
-				PlayedMS   int       `json:"played_ms"`
-				DurationMS int       `json:"duration_ms"`
-				At         time.Time `json:"at"`
+				RecommendationID string    `json:"recommendation_id,omitempty"`
+				Name             string    `json:"name"`
+				ID               string    `json:"id"`
+				SessionID        string    `json:"session_id"`
+				PlanID           string    `json:"plan_id"`
+				TrackID          string    `json:"track_id"`
+				Kind             string    `json:"kind"`
+				PlayedMS         int       `json:"played_ms"`
+				DurationMS       int       `json:"duration_ms"`
+				At               time.Time `json:"at"`
 			} `json:"event"`
 			Track struct {
+				ISRC       string   `json:"isrc,omitempty"`
+				Album      string   `json:"album,omitempty"`
 				ID         string   `json:"id"`
 				Title      string   `json:"title"`
 				Artists    []string `json:"artists"`
@@ -95,7 +98,7 @@ func validSyncEvent(e event) bool {
 		}
 		decoder := json.NewDecoder(bytes.NewBufferString(stringValue("row_json")))
 		decoder.DisallowUnknownFields()
-		if decoder.Decode(&row) != nil || row.Event.ID != e.TrackID || row.Track.ID == "" || strings.HasPrefix(row.Track.ID, "local:") || len(row.Track.ID) > 2048 || row.Event.At.IsZero() || row.Event.PlayedMS < 0 || row.Event.PlayedMS > 86400000 || !map[string]bool{"like": true, "dislike": true, "skip": true, "completed": true, "replay": true}[row.Event.Kind] {
+		if decoder.Decode(&row) != nil || row.Event.ID != e.TrackID || row.Track.ID == "" || strings.HasPrefix(row.Track.ID, "local:") || len(row.Track.ID) > 2048 || row.Event.At.IsZero() || row.Event.PlayedMS < 0 || row.Event.PlayedMS > 86400000 || !map[string]bool{"like": true, "dislike": true, "skip": true, "completed": true, "replay": true, "track_candidate_found": true, "track_recommended": true, "track_queued": true, "playback_started": true, "shown": true, "unlike": true, "favorite_added": true, "favorite_removed": true, "artist_opened": true, "album_opened": true, "playback_error": true}[row.Event.Kind] {
 			return false
 		}
 	case "playlist":
