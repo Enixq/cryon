@@ -16,8 +16,8 @@ it("opens settings and its tabs without a native bridge", async () => {
       </MemoryRouter>
     </QueryClientProvider>,
   );
-  expect(await screen.findByText("Гостевой профиль")).toBeTruthy();
-  for (const name of ["Подключения", "Звук", "Диагностика", "Общее", "Музыка"]) {
+  expect(await screen.findByRole("heading", { name: "Настройки" })).toBeTruthy();
+  for (const name of ["Источники музыки", "Звук и воспроизведение", "Рекомендации и Intelligence", "Приложение", "Библиотека"]) {
     fireEvent.click(screen.getByRole("tab", { name }));
     expect(screen.getByRole("tab", { name }).getAttribute("aria-selected")).toBe("true");
   }

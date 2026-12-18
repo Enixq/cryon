@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"Cryon2/internal/domain"
+	"Cryon2/internal/identity"
 	"Cryon2/internal/logging"
 	"Cryon2/internal/secrets"
 	"Cryon2/internal/store"
@@ -24,12 +25,13 @@ type Store struct {
 	dbPath         string
 	db             *sql.DB
 	commandMu      sync.Mutex
+	listeningMu    sync.Mutex
 	activeCommands map[string]bool
 }
 
 var _ store.Store = (*Store)(nil)
 
-const coreSchemaVersion = 8
+const coreSchemaVersion = 10
 
 // New подготавливает путь к БД в каталоге данных приложения.
 func New(appName string) (*Store, error) {
@@ -72,6 +74,11 @@ func (s *Store) Init(ctx context.Context) error {
 		return err
 	}
 	if err := s.initExtendedCloud(ctx); err != nil {
+		_ = db.Close()
+		s.db = nil
+		return err
+	}
+	if err := s.recoverListening(ctx); err != nil {
 		_ = db.Close()
 		s.db = nil
 		return err
@@ -269,6 +276,9 @@ func (s *Store) migrate(ctx context.Context) error {
 	}
 
 	if err := migrateTrackMetadata(ctx, tx); err != nil {
+		return err
+	}
+	if err := migrateListening(ctx, tx); err != nil {
 		return err
 	}
 	now := time.Now().UnixMilli()
@@ -764,11 +774,15 @@ func (s *Store) HistoryAdd(ctx context.Context, t domain.Track) error {
 	if err != nil {
 		return err
 	}
+	artist := ""
+	if len(t.Artists) > 0 {
+		artist = identity.Normalize(t.Artists[0])
+	}
 	_, err = s.db.ExecContext(
 		ctx,
 		`INSERT INTO history
-		 (played_at, service, track_id, title, artists_json, album, duration_ms, artwork_url, external_url, playable_kind, metadata_json)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
+		 (played_at, service, track_id, title, artists_json, album, duration_ms, artwork_url, external_url, playable_kind, metadata_json,recording_key,artist_key)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,?,?);`,
 		time.Now().UnixMilli(),
 		string(t.Service),
 		t.ID,
@@ -780,6 +794,8 @@ func (s *Store) HistoryAdd(ctx context.Context, t domain.Track) error {
 		nullIfEmpty(t.ExternalURL),
 		string(t.PlayableKind),
 		metadataJSON(t),
+		artist+"|"+identity.Normalize(t.Title),
+		artist,
 	)
 	return err
 }
@@ -792,7 +808,7 @@ func (s *Store) HistoryList(ctx context.Context, limit int) ([]store.HistoryRow,
 		limit = 200
 	}
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT played_at, service, track_id, title, artists_json, album, duration_ms, artwork_url, external_url, playable_kind, metadata_json
+		SELECT played_at, service, track_id, title, artists_json, album, duration_ms, artwork_url, external_url, playable_kind, metadata_json, COALESCE(event_id,''), heard_ms, qualified
 		FROM history
 		ORDER BY played_at DESC
 		LIMIT ?;
@@ -816,14 +832,18 @@ func (s *Store) HistoryList(ctx context.Context, limit int) ([]store.HistoryRow,
 			externalURL  sql.NullString
 			playableKind string
 			extraJSON    string
+			eventID      string
+			heardMs      int64
+			qualified    bool
 		)
-		if err := rows.Scan(&playedAt, &service, &trackID, &title, &artistsJSON, &album, &durationMs, &artworkURL, &externalURL, &playableKind, &extraJSON); err != nil {
+		if err := rows.Scan(&playedAt, &service, &trackID, &title, &artistsJSON, &album, &durationMs, &artworkURL, &externalURL, &playableKind, &extraJSON, &eventID, &heardMs, &qualified); err != nil {
 			return nil, err
 		}
 		var artists []string
 		_ = json.Unmarshal([]byte(artistsJSON), &artists)
 		out = append(out, store.HistoryRow{
 			PlayedAtMs: playedAt,
+			EventID:    eventID, HeardMs: heardMs, Qualified: qualified,
 			Track: domain.Track{
 				ID:           trackID,
 				Service:      domain.ServiceID(service),
@@ -1221,6 +1241,8 @@ func (s *Store) ResetAllData(ctx context.Context) error {
 		"dj_plans", "dj_candidates", "dj_feedback", "dj_sessions",
 		"library_entries", "library_clock",
 		"history",
+		"listening_outbox",
+		"smart_collections",
 		"favorites",
 		"playlist_tracks",
 		"playlists",

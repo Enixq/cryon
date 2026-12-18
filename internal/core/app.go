@@ -98,6 +98,7 @@ var notifCounter uint64
 // и локальное хранилище. Методы с большой буквы доступны фронтенду
 // через Wails-биндинги.
 type App struct {
+	flowMu              sync.Mutex
 	profileEpoch        uint64
 	profileGate         sync.RWMutex
 	cloudMu             sync.Mutex
@@ -1995,7 +1996,11 @@ func (a *App) CreatePlaylist(title string, description string) (domain.UserPlayl
 	if a.store == nil {
 		return domain.UserPlaylist{}, fmt.Errorf("хранилище недоступно")
 	}
-	return a.store.PlaylistCreate(a.ctx, title, description)
+	p, err := a.store.PlaylistCreate(a.ctx, title, description)
+	if err == nil && a.platform != nil {
+		a.platform.Emit("playlists:changed")
+	}
+	return p, err
 }
 
 // ListPlaylists возвращает все пользовательские плейлисты.
@@ -2011,7 +2016,11 @@ func (a *App) UpdatePlaylist(id string, title string, description string) error 
 	if a.store == nil {
 		return fmt.Errorf("хранилище недоступно")
 	}
-	return a.store.PlaylistUpdate(a.ctx, id, title, description)
+	err := a.store.PlaylistUpdate(a.ctx, id, title, description)
+	if err == nil && a.platform != nil {
+		a.platform.Emit("playlists:changed")
+	}
+	return err
 }
 
 // DeletePlaylist удаляет плейлист вместе с его треками.
@@ -2019,7 +2028,11 @@ func (a *App) DeletePlaylist(id string) error {
 	if a.store == nil {
 		return fmt.Errorf("хранилище недоступно")
 	}
-	return a.store.PlaylistDelete(a.ctx, id)
+	err := a.store.PlaylistDelete(a.ctx, id)
+	if err == nil && a.platform != nil {
+		a.platform.Emit("playlists:changed")
+	}
+	return err
 }
 
 // ListPlaylistTracks возвращает треки плейлиста.
@@ -2035,7 +2048,11 @@ func (a *App) AddTrackToPlaylist(playlistID string, t domain.Track) error {
 	if a.store == nil {
 		return fmt.Errorf("хранилище недоступно")
 	}
-	return a.store.PlaylistAddTrack(a.ctx, playlistID, t)
+	err := a.store.PlaylistAddTrack(a.ctx, playlistID, t)
+	if err == nil && a.platform != nil {
+		a.platform.Emit("playlists:changed")
+	}
+	return err
 }
 
 // RemoveTrackFromPlaylist убирает трек из плейлиста.
@@ -2043,7 +2060,11 @@ func (a *App) RemoveTrackFromPlaylist(playlistID string, service string, trackID
 	if a.store == nil {
 		return fmt.Errorf("хранилище недоступно")
 	}
-	return a.store.PlaylistRemoveTrack(a.ctx, playlistID, domain.ServiceID(service), trackID)
+	err := a.store.PlaylistRemoveTrack(a.ctx, playlistID, domain.ServiceID(service), trackID)
+	if err == nil && a.platform != nil {
+		a.platform.Emit("playlists:changed")
+	}
+	return err
 }
 
 // ReorderPlaylistTracks задаёт новый порядок треков плейлиста. keys — пары
@@ -2052,7 +2073,11 @@ func (a *App) ReorderPlaylistTracks(playlistID string, keys []store.PlaylistTrac
 	if a.store == nil {
 		return fmt.Errorf("хранилище недоступно")
 	}
-	return a.store.PlaylistReorder(a.ctx, playlistID, keys)
+	err := a.store.PlaylistReorder(a.ctx, playlistID, keys)
+	if err == nil && a.platform != nil {
+		a.platform.Emit("playlists:changed")
+	}
+	return err
 }
 
 // ListSources возвращает идентификаторы всех подключённых источников.
@@ -2418,13 +2443,17 @@ func (a *App) GetLyrics(artist, title, album string, durationS int) (lyrics.Resu
 // «нецензурные» версии с YouTube/SoundCloud, поэтому найденные поиском треки
 // идут раньше каталожных, а каталог лишь дозаполняет пропуски.
 func (a *App) GetArtist(name string) (domain.ArtistInfo, error) {
-	name = strings.TrimSpace(name)
-	if name == "" {
-		return domain.ArtistInfo{}, fmt.Errorf("пустое имя исполнителя")
-	}
 	ctx := a.ctx
 	if ctx == nil {
 		ctx = context.Background()
+	}
+	return a.getArtistContext(ctx, name)
+}
+
+func (a *App) getArtistContext(ctx context.Context, name string) (domain.ArtistInfo, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return domain.ArtistInfo{}, fmt.Errorf("пустое имя исполнителя")
 	}
 
 	info := domain.ArtistInfo{Name: name}
@@ -2472,7 +2501,7 @@ func (a *App) GetArtist(name string) (domain.ArtistInfo, error) {
 
 	// 2. Мультипоиск по рабочим источникам — уточняет топ-треки (uncensored,
 	//    с обложками) и даёт запасной путь, если структурированного каталога нет.
-	found, _ := a.SearchInSources(name, []string{
+	found, _ := a.searchInSourcesContext(ctx, name, []string{
 		string(domain.ServiceYouTube),
 		string(domain.ServiceSoundCloud),
 		string(domain.ServiceYandex),

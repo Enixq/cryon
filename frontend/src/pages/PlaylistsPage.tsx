@@ -4,6 +4,7 @@ import { useNavigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { SectionHeader } from "../shared/ui/SectionHeader";
 import { PageHeader } from "../shared/ui/PageHeader";
+import { ListeningNavigation } from "../shared/ui/ListeningNavigation";
 import { SmartPlaylistCard } from "../shared/ui/SmartPlaylistCard";
 import { usePlayerStore } from "../store/playerStore";
 import {
@@ -74,6 +75,7 @@ export function PlaylistsPage() {
 
   return (
     <div className="flex flex-col gap-8 py-2">
+      <ListeningNavigation />
       <PageHeader
         title="Плейлисты"
         icon={Music2}

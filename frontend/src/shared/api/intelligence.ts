@@ -325,6 +325,53 @@ export async function refreshDJCollection(): Promise<void> {
   await request("/v1/intelligence/collection", { method: "POST" });
 }
 
+export type IntelligenceFlowMode = "safe" | "boundaries" | "experiment";
+export type IntelligenceFlowKind = "surprise" | "profile" | "track" | "artist" | "album" | "genre" | "playlist";
+export type IntelligenceFlow = {
+  mode: IntelligenceFlowMode;
+  kind: IntelligenceFlowKind;
+  label: string;
+  genre?: string;
+  antiRepeat: "gentle" | "normal" | "strict";
+  issued: Track[];
+  excluded: Track[];
+  excludedArtists: string[];
+  batch: Track[];
+  startedAtMs: number;
+  updatedAtMs: number;
+};
+export type IntelligenceFlowResponse = { sessionId: string; flow?: IntelligenceFlow; tracks: Track[] };
+
+export async function getIntelligenceFlow(): Promise<IntelligenceFlowResponse> {
+  const value = await request<{ sessionId: string; flow?: IntelligenceFlow; tracks: domain.Track[] }>("/v1/intelligence/flow");
+  return { ...value, tracks: mapTracks(value.tracks).map((t) => ({ ...t, flowSessionId: value.sessionId })) };
+}
+
+export async function updateIntelligenceFlow(input: {
+  action: "new" | "next" | "stop" | "exclude-track" | "exclude-artist" | "settings";
+  sessionId?: string;
+  mode?: IntelligenceFlowMode;
+  kind?: IntelligenceFlowKind;
+  label?: string;
+  genre?: string;
+  playlistId?: string;
+  artist?: string;
+  antiRepeat?: "gentle" | "normal" | "strict";
+  limit?: number;
+  seed?: Track;
+  track?: Track;
+}): Promise<IntelligenceFlowResponse> {
+  const value = await request<{ sessionId: string; flow?: IntelligenceFlow; tracks: domain.Track[] }>(
+    "/v1/intelligence/flow",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...input, seed: input.seed ? toBackendTrack(input.seed) : undefined, track: input.track ? toBackendTrack(input.track) : undefined }),
+    },
+  );
+  return { ...value, tracks: mapTracks(value.tracks).map((t) => ({ ...t, flowSessionId: value.sessionId })) };
+}
+
 export async function rebuildDJProfile(): Promise<{
   preferences: { name: string; weight: number }[];
 }> {

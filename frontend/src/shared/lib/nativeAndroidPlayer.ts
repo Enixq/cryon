@@ -12,6 +12,7 @@ export type NativePlaybackState = {
   autoPlay?: boolean;
   radio?: boolean;
   radioSeed?: Track | null;
+  flowSessionId?: string;
   playbackOnThisDevice?: boolean;
   commandId?: number;
   /** Monotonic service state revision; rejects delayed foreground snapshots. */
@@ -46,6 +47,7 @@ type NativeAndroidBridge = {
   nativeSetVolume?: (volume: number) => void;
   nativeSetQueue?: (json: string) => void;
   nativeGetState?: () => string;
+  nativeGetSession?: (profile: string) => string;
   nativeConfigureSync?: (json: string) => void;
   nativeConfigureConnect?: (json: string) => void;
 };
@@ -177,3 +179,5 @@ export function subscribeNativeAndroidPlayback(
     document.removeEventListener("visibilitychange", refresh);
   };
 }
+
+export function getNativeAndroidSession(profile: string): string { return bridge()?.nativeGetSession?.(profile) || ""; }

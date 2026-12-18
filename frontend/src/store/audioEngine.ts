@@ -24,7 +24,6 @@ import {
   playerSetNormalize,
   playerStatus,
   getPlaybackUrlForHtml5,
-  addHistory,
   openExternal,
 } from "../shared/api/client";
 import { notify } from "./notificationStore";
@@ -50,9 +49,11 @@ import {
 import { resolvePlaybackFallbackV1, resolvePlaybackV1 } from "../shared/api/v1";
 import { apiV1BaseUrl } from "../shared/api/v1";
 import { registerLocalPlaybackStop } from "../shared/lib/localPlayback";
+import { ListeningSession } from "./listeningSession";
 
 export function useAudioEngine() {
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const listeningRef = useRef(new ListeningSession());
   const hlsCleanupRef = useRef<(() => void) | null>(null);
   // mpv установлен и доступен в принципе. Определяется один раз при старте.
   const mpvAvailableRef = useRef<Promise<boolean>>(Promise.resolve(false));
@@ -108,8 +109,9 @@ export function useAudioEngine() {
   const nativeQueueSnapshotRef = useRef("");
   const queueSnapshot = (state: ReturnType<typeof usePlayerStore.getState>) => JSON.stringify({
     queue: state.queue, currentIndex: state.currentIndex, radio: state.radio,
-    radioSeed: state.radioSeed, repeat: state.repeat, shuffle: state.shuffle,
+    radioSeed: state.radioSeed, flowSessionId: state.flowSessionId, repeat: state.repeat, shuffle: state.shuffle,
     serverBaseUrl: apiV1BaseUrl(),
+    profileId: localStorage.getItem("cryon.activeProfile") || "guest",
   });
 
   useEffect(() => registerLocalPlaybackStop(async () => {
@@ -124,6 +126,7 @@ export function useAudioEngine() {
   const isPlaying = usePlayerStore((s) => s.isPlaying && s.playbackOnThisDevice);
   const radio = usePlayerStore((s) => s.radio);
   const radioSeed = usePlayerStore((s) => s.radioSeed);
+  const flowSessionId = usePlayerStore((s) => s.flowSessionId);
   const repeat = usePlayerStore((s) => s.repeat);
   const shuffle = usePlayerStore((s) => s.shuffle);
   const volume = usePlayerStore((s) => s.volume);
@@ -159,6 +162,7 @@ export function useAudioEngine() {
   };
 
   const recordPlaybackStarted = (startedTrack: NonNullable<typeof track>) => {
+    if (!hasNativeAndroidQueue()) listeningRef.current.start(startedTrack, usePlayerStore.getState().progress);
     window.dispatchEvent(new CustomEvent("cryon:playback-started", { detail: startedTrack.id }));
     const switched = fallbackSessionRef.current.started(startedTrack);
     if (switched) {
@@ -225,6 +229,7 @@ export function useAudioEngine() {
         if (resumeAt > 0) pendingSeekRef.current = { trackId: fallback.track.id, position: resumeAt };
         const message = fallback.reason || `${failedTrack.artist} — ${failedTrack.title}: найдена доступная версия.`;
         session.select(fallback.track, failedTrack, message, performance.now() - fallbackStartedAt);
+        listeningRef.current.replaceSource(fallback.track);
         latest.replaceCurrentTrack(fallback.track);
         notify({
           kind: "info",
@@ -276,7 +281,7 @@ export function useAudioEngine() {
         if (switched && store.radio && store.currentTrack()) recordRadioSignal(store.currentTrack()!, "completed", 0, true);
         loadedTrackIdRef.current = state.trackId;
         const queueChanged = JSON.stringify(store.queue) !== JSON.stringify(state.queue);
-        usePlayerStore.setState({ ...(queueChanged ? { queue: state.queue } : {}), currentIndex: state.currentIndex, isPlaying: state.state === "error" ? store.isPlaying : state.autoPlay ?? state.playing, radio: state.radio ?? store.radio, radioSeed: state.radioSeed === undefined ? store.radioSeed : state.radioSeed, ...(switched ? { engineDuration: 0 } : {}) });
+        usePlayerStore.setState({ ...(queueChanged ? { queue: state.queue } : {}), currentIndex: state.currentIndex, isPlaying: state.state === "error" ? store.isPlaying : state.autoPlay ?? state.playing, flowSessionId: state.flowSessionId ?? store.flowSessionId, radio: state.radio ?? store.radio, radioSeed: state.radioSeed === undefined ? store.radioSeed : state.radioSeed, ...(switched ? { engineDuration: 0 } : {}) });
         store = usePlayerStore.getState();
         nativeQueueSnapshotRef.current = queueSnapshot(store);
       }
@@ -325,7 +330,7 @@ export function useAudioEngine() {
     if (snapshot === nativeQueueSnapshotRef.current) return;
     nativeQueueSnapshotRef.current = snapshot;
     updateNativeAndroidQueue(JSON.parse(snapshot));
-  }, [queue, currentIndex, radio, radioSeed, repeat, shuffle, playbackOnThisDevice]);
+  }, [queue, currentIndex, radio, radioSeed, flowSessionId, repeat, shuffle, playbackOnThisDevice]);
 
   // Целевая громкость элемента <audio> (0..1) с учётом mute — то значение, к
   // которому стремится плавное нарастание и от которого идёт затухание.
@@ -340,14 +345,18 @@ export function useAudioEngine() {
   const fadeVolumeTo = (el: HTMLAudioElement, target: number, ms: number) => {
     if (fadeRafRef.current !== null) cancelAnimationFrame(fadeRafRef.current);
     const clampedTarget = Math.max(0, Math.min(1, target));
-    if (ms <= 0) {
+    // rAF stops in a hidden WebView. Starting at zero there can leave the
+    // media clock moving without sound until the next volume interaction.
+    if (ms <= 0 || document.visibilityState === "hidden") {
       el.volume = clampedTarget;
       fadeRafRef.current = null;
       return;
     }
     const start = el.volume;
     const t0 = performance.now();
+    const generation = playbackGenerationRef.current;
     const step = (now: number) => {
+      if (generation !== playbackGenerationRef.current) return;
       const p = Math.min(1, (now - t0) / ms);
       el.volume = start + (clampedTarget - start) * p;
       if (p < 1) {
@@ -440,6 +449,7 @@ export function useAudioEngine() {
     const live = usePlayerStore.getState();
     if ((live.playbackOnThisDevice ? live.currentTrack()?.id : undefined) !== trackId) return;
     if (!track) {
+      listeningRef.current.finish("interrupted");
       playbackGenerationRef.current += 1;
       fallbackSessionRef.current.reset();
       fallbackStartPositionRef.current.clear();
@@ -516,6 +526,7 @@ export function useAudioEngine() {
       const playableTrack = await resolvePlayableTrack(track);
       if (cancelled) return;
       if (playableTrack.id !== track.id) {
+        listeningRef.current.replaceSource(playableTrack);
         usePlayerStore.getState().replaceCurrentTrack(playableTrack);
         return;
       }
@@ -549,7 +560,6 @@ export function useAudioEngine() {
       // прослушивание попадало бы в базу дважды. Пишем только когда трек
       // действительно играет, а не при пассивной подгрузке (восстановление
       // сессии на паузе не должно засорять историю).
-      if (usePlayerStore.getState().isPlaying && !hasNativeAndroidQueue()) void addHistory(track).catch(() => {});
       const setEnginePosition = usePlayerStore.getState().setEnginePosition;
 
       if (hasNativeAndroidPlayer()) {
@@ -601,7 +611,8 @@ export function useAudioEngine() {
               fallbackStartPositionRef.current.delete(track.id);
               setEnginePosition(startPositionSeconds);
               // Pause may have arrived before the new process was available.
-              if (!usePlayerStore.getState().isPlaying) await playerPause().catch(() => {});
+              if (usePlayerStore.getState().isPlaying) await playerResume().catch(() => {});
+              else await playerPause().catch(() => {});
               if (mpvStream?.quality && usePlayerStore.getState().currentTrack()?.id === track.id) {
                 usePlayerStore.getState().replaceCurrentTrack({ ...usePlayerStore.getState().currentTrack()!, quality: mpvStream.quality });
               }
@@ -672,7 +683,11 @@ export function useAudioEngine() {
           }
         };
         el.onplaying = () => {
-          if (loadedTrackIdRef.current === trackId && acceptEnginePosition(trackId, el.currentTime)) recordPlaybackStarted(track);
+          if (loadedTrackIdRef.current !== trackId || cancelled) return;
+          const ctx = audioCtxRef.current;
+          if (ctx?.state === "suspended") void ctx.resume().catch(() => {});
+          if (!fadingOutRef.current && fadeRafRef.current === null) el.volume = targetElVolume();
+          if (acceptEnginePosition(trackId, el.currentTime)) recordPlaybackStarted(track);
         };
         el.onerror = () => {
           // Для уже сменившегося трека молчим: прежний элемент может отдать
@@ -683,9 +698,9 @@ export function useAudioEngine() {
         };
         setEnginePosition(startPositionSeconds);
         if (shouldPlay) {
-          // Плавный переход: стартуем с тишины и плавно нарастаем до целевой
-          // громкости. Без него громкость сразу равна целевой (жёсткий старт).
-          el.volume = cf ? 0 : target;
+          // New media must be audible even if the WebView suspends animation
+          // frames. A previous track's fade cannot own the new track's gain.
+          el.volume = target;
           void el
             .play()
             .then(() => {
@@ -732,13 +747,16 @@ export function useAudioEngine() {
         return;
       }
       if (playingViaMpvRef.current) {
-        if (isPlaying) await playerResume().catch(() => {});
-        else await playerPause().catch(() => {});
+        await enqueueMpv(async () => {
+          if (usePlayerStore.getState().isPlaying) await playerResume().catch(() => {});
+          else await playerPause().catch(() => {});
+        });
         return;
       }
       const el = audioRef.current;
       if (!el) return;
       if (isPlaying) {
+        if (!fadingOutRef.current && fadeRafRef.current === null) el.volume = targetElVolume();
         // Если звук идёт через Web Audio-граф эквалайзера, контекст мог быть
         // приостановлен — иначе элемент играет «в тишину» через граф.
         const ctx = audioCtxRef.current;
@@ -746,6 +764,7 @@ export function useAudioEngine() {
         if (el.src) void el.play().catch(() => {});
       } else {
         el.pause();
+        listeningRef.current.observe(el.currentTime, false, usePlayerStore.getState().effectiveDuration());
       }
     })();
   }, [isPlaying, trackId]);
@@ -873,6 +892,7 @@ export function useAudioEngine() {
 
     // Обработка конца трека с учётом режима повтора.
     const handleTrackEnd = async (store: ReturnType<typeof usePlayerStore.getState>) => {
+      listeningRef.current.finish("completed");
       recordRadioSignal(track, "completed");
       if (store.repeat === "one") {
         reportDJEvent(track, "replay", store.progress * 1000);
@@ -947,6 +967,7 @@ export function useAudioEngine() {
             // перемотка и форма волны не работают (duration=0 из поиска).
             if (status.durationS > 0) store.setEngineDuration(track.id, status.durationS);
             if (acceptedPosition) store.setEnginePosition(status.positionS);
+            if (acceptedPosition) listeningRef.current.observe(status.positionS, status.state === "playing", status.durationS);
           }
           return;
         }
@@ -958,6 +979,7 @@ export function useAudioEngine() {
           if (acceptEnginePosition(track.id, el.currentTime)) {
             if (!el.paused && el.currentTime > 0) recordPlaybackStarted(track);
             store.setEnginePosition(el.currentTime);
+            listeningRef.current.observe(el.currentTime, !el.paused && !el.seeking && el.readyState >= 2, el.duration);
           }
           // Плавный переход: у встроенного плеера за CROSSFADE_MS до конца
           // трека начинаем затухание. Запускаем один раз (fadingOutRef), иначе
@@ -989,6 +1011,7 @@ export function useAudioEngine() {
   // Остановка звука при размонтировании.
   useEffect(() => {
     return () => {
+      listeningRef.current.finish("interrupted");
       if (fadeRafRef.current !== null) cancelAnimationFrame(fadeRafRef.current);
       if (hasNativeAndroidPlayer()) stopNativeAndroidPlayer();
       void stopMpv().catch(() => {});

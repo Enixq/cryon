@@ -1,4 +1,4 @@
-import { ArrowLeft, Play, Music2, ExternalLink } from "lucide-react";
+import { ArrowLeft, Compass, Play, Music2, ExternalLink } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { reportDJEvent } from "../shared/api/intelligence";
 import { useNavigate, useParams } from "react-router-dom";
@@ -151,6 +151,13 @@ export function ArtistPage() {
           >
             <Play size={18} fill="currentColor" />
             Слушать
+          </button>
+          <button
+            type="button"
+            onClick={() => navigate(`/universe?artist=${encodeURIComponent(artistName)}`)}
+            className="mt-2 inline-flex items-center gap-2 text-sm text-cyan-300 transition-colors hover:text-white"
+          >
+            <Compass size={16} /> Исследовать музыкальные связи
           </button>
         </div>
       </div>

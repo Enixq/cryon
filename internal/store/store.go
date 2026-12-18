@@ -105,6 +105,9 @@ type LocalTrackRow struct {
 type HistoryRow struct {
 	Track      domain.Track
 	PlayedAtMs int64
+	EventID    string
+	HeardMs    int64
+	Qualified  bool
 }
 
 // NotificationRow — запись оповещения в хранилище. Kind — один из

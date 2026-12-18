@@ -177,6 +177,15 @@ func (s *Store) recordDJFeedback(ctx context.Context, event intelligence.Feedbac
 		if rowErr != nil {
 			return false, rowErr
 		}
+		if !matched && profile.Flow != nil {
+			for _, track := range profile.Flow.Issued {
+				if track.ID == event.TrackID || string(track.Service)+":"+track.ID == event.TrackID {
+					summary = intelligence.TrackSummary{ID: track.ID, Title: track.Title, Artists: track.Artists, Tags: track.Tags, Album: track.Album, ISRC: track.ISRC, DurationMS: track.DurationMs}
+					matched = true
+					break
+				}
+			}
+		}
 		if !matched {
 			return false, errors.New("DJ behavior candidate not found")
 		}

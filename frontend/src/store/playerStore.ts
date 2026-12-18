@@ -2,7 +2,7 @@ import { create } from "zustand";
 import type { RepeatMode, Track } from "../shared/types";
 import { clamp } from "../shared/lib/format";
 import { initialQueue } from "../mocks/data";
-import { isWailsRuntime, addFavorite, removeFavorite } from "../shared/api/client";
+import { isWailsRuntime, addFavorite, addHistory, removeFavorite } from "../shared/api/client";
 import { notify } from "./notificationStore";
 import { reportDJEvent } from "../shared/api/intelligence";
 import { observeListening } from "./listeningTime";
@@ -42,6 +42,7 @@ interface PlayerState {
    */
   radio: boolean;
   radioSeed: Track | null;
+  flowSessionId: string;
   startTrackRadio: (track: Track, tracks?: Track[], initial?: Track) => void;
 
   /** Цель перемотки в секундах и счётчик запросов (для движка звука). */
@@ -126,6 +127,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   repeat: "off",
   radio: false,
   radioSeed: null,
+  flowSessionId: "",
   seekTarget: 0,
   seekNonce: 0,
   seekRevision: 0,
@@ -276,12 +278,13 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     })),
   toggleRadio: () => {
     resetRadioSession();
-    set((s) => ({ radio: !s.radio, radioSeed: null, radioWaiting: false }));
+    set((s) => ({ radio: !s.radio, radioSeed: null, radioWaiting: false, flowSessionId: "" }));
   },
 
   startTrackRadio: (track, tracks, initial) => {
     resetRadioSession();
     set({
+      flowSessionId: "",
       queue: tracks?.length ? tracks : [track],
       currentIndex:
         initial && tracks
@@ -302,7 +305,11 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   },
 
   playTrack: (track, queue) => {
-    if (queue) set({ radioSeed: null });
+    // The Vite fallback has no native audio callback. Record the user initiated
+    // start immediately so the web history remains useful; native runtimes
+    // still record only after the actual engine reports playback.
+    if (!isWailsRuntime()) void addHistory(track);
+    if (queue) set({ radioSeed: null, flowSessionId: track.flowSessionId || "", ...(track.flowSessionId ? { radio: true, repeat: "off" as const } : {}) });
     // История пишется в одном месте — в audioEngine, когда трек реально
     // стартует. Раньше запись дублировалась ещё и здесь, и каждое
     // прослушивание попадало в SQLite дважды: список истории показывал

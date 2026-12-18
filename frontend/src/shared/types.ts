@@ -12,6 +12,7 @@ export interface Track {
   playbackReason?: string;
   alternatives?: VersionAlternative[];
   djSessionId?: string;
+  flowSessionId?: string;
   djPlanId?: string;
   forcedSource?: boolean;
   recommendationReason?: string;

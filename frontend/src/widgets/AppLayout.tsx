@@ -1,5 +1,6 @@
 import { PlaybackStatus } from "../shared/ui/PlaybackStatus";
-import { Outlet, useLocation } from "react-router-dom";
+import { NavLink, Outlet, useLocation } from "react-router-dom";
+import { Settings, UserRound } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { Sidebar } from "./Sidebar";
@@ -10,6 +11,7 @@ import { BottomNav } from "./BottomNav";
 import { MobileMiniPlayer } from "./MobileMiniPlayer";
 import { MobileNowPlayingSheet } from "./MobileNowPlaying";
 import { useAudioEngine } from "../store/audioEngine";
+import { listeningOutbox } from "../store/listeningOutbox";
 import { useRadioAutoplay } from "../shared/lib/useRadioAutoplay";
 import { usePlaybackPreload } from "../shared/lib/usePlaybackPreload";
 import { usePlaybackView as usePlayerStore } from "../shared/lib/playbackView";
@@ -57,6 +59,7 @@ const SOURCE_DEPENDENT_QUERY_KEYS = [
  * правая панель "Сейчас играет" и нижняя панель воспроизведения.
  */
 export function AppLayout() {
+  useEffect(() => listeningOutbox().attach(), []);
   useCloudLifecycle();
   useEffect(startCloudConnect, []);
   const location = useLocation();
@@ -84,7 +87,7 @@ export function AppLayout() {
           notify({
             kind: "info",
             title: "Доступно обновление Cryon",
-            message: `Новая версия ${release.latest} доступна в разделе «Настройки → Общее».`,
+            message: `Новая версия ${release.latest} доступна в разделе «Настройки → Приложение».`,
           });
         }
       } catch {
@@ -202,6 +205,14 @@ export function AppLayout() {
              Скролл-контент на всю высоту, под ним мини-плеер и нижняя
              навигация; полноэкранный «Сейчас играет» — оверлеем поверх. */
           <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+            <header className="flex shrink-0 items-center justify-end gap-1 border-b border-white/5 px-3 py-2" aria-label="Служебные действия">
+              <NavLink to="/settings" aria-label="Настройки" className="grid h-9 w-9 place-items-center rounded-lg text-slate-400 hover:bg-white/10 hover:text-white">
+                <Settings size={18} />
+              </NavLink>
+              <NavLink to="/profile" aria-label="Профиль" className="grid h-9 w-9 place-items-center rounded-lg text-slate-400 hover:bg-white/10 hover:text-white">
+                <UserRound size={18} />
+              </NavLink>
+            </header>
             <main className="min-w-0 flex-1 overflow-y-auto overflow-x-hidden px-3 pb-4 pt-[calc(8px+var(--safe-top))] sm:px-4">
               <div
                 key={`${location.pathname}${location.search}`}

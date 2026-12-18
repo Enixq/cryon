@@ -23,7 +23,12 @@ import (
 // migrate endpoint by endpoint without changing the current Wails frontend.
 func (a *App) APIHandler() http.Handler {
 	mux := http.NewServeMux()
+	mux.HandleFunc("/v1/universe/artist", a.handleUniverse)
+	mux.HandleFunc("/v1/listening/", a.handleListening)
+	mux.HandleFunc("/v1/library/smart", a.handleSmartCollections)
+	mux.HandleFunc("/v1/library/smart/preview", a.handleSmartCollections)
 	mux.HandleFunc("/v1/intelligence/", a.handleIntelligence)
+	mux.HandleFunc("/v1/intelligence/flow", a.handleIntelligenceFlow)
 	mux.HandleFunc("/v1/system/health", a.handleAPIHealth)
 	mux.HandleFunc("/v1/system/update", a.handleAPIUpdate)
 	mux.HandleFunc("/v1/events", a.handleAPIEvents)
@@ -74,6 +79,7 @@ func (a *App) APIHandler() http.Handler {
 	mux.HandleFunc("/v1/jobs", a.handleAPIJobs)
 	mux.HandleFunc("/v1/imports/spotify", a.handleAPISpotifyImport)
 	mux.HandleFunc("/v1/playback/status", a.handleAPIPlaybackStatus)
+	mux.HandleFunc("/v1/playback/session", a.handleAPIPlaybackSession)
 	mux.HandleFunc("/v1/playback/preferences", a.handleAPIPlaybackPreferences)
 	mux.HandleFunc("/v1/playback/resolve", a.handleAPIPlaybackResolve)
 	mux.HandleFunc("/v1/playback/fallback", a.handleAPIPlaybackFallback)
@@ -596,13 +602,30 @@ func (a *App) handleAPIHistory(w http.ResponseWriter, r *http.Request) {
 		}
 		writeAPIJSON(w, http.StatusOK, history)
 	case http.MethodPost:
-		var req apiPlaylistTrackRequest
+		var req struct {
+			Track domain.Track          `json:"track"`
+			Event *store.ListeningEvent `json:"event,omitempty"`
+		}
 		if err := decodeAPIJSON(w, r, &req); err != nil {
 			return
 		}
 		if err := validateAPITrack(req.Track); err != nil {
 			writeAPIError(w, http.StatusBadRequest, err.Error())
 			return
+		}
+		// Native clients used this legacy endpoint before the durable listening
+		// journal existed. Accept the envelope idempotently so an upgraded
+		// client can interoperate with older fixtures and installations without
+		// creating a second history row.
+		if req.Event != nil && req.Event.ID != "" {
+			if listening, ok := a.store.(store.ListeningStore); ok {
+				if err := listening.RecordListening(r.Context(), *req.Event); err != nil {
+					writeAPIAppError(w, err)
+					return
+				}
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
 		}
 		if err := a.AddHistory(req.Track); err != nil {
 			writeAPIAppError(w, err)

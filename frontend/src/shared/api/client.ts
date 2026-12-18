@@ -372,7 +372,7 @@ export async function startSpotifyLogin(): Promise<void> {
  * пусто — HomePage тогда использует клиентский derive.
  */
 export async function listRecommendations(limit = 20): Promise<Track[]> {
-	if (hasApiV1Runtime()) return recommendationsV1(limit);
+  if (hasApiV1Runtime()) return recommendationsV1(limit);
   if (!isWailsRuntime()) return [];
   return mapTracks(await App.ListRecommendations(limit));
 }
@@ -472,7 +472,11 @@ export async function setRecoFeedback(
 }
 
 export async function rateRecommendation(track: Track, score: number): Promise<RecoFeedbackMap> {
-  if (hasApiV1Runtime()) return request<RecoFeedbackMap>("/v1/library/feedback", { method: "POST", body: JSON.stringify({ track: toBackendTrack(track), score }) });
+  if (hasApiV1Runtime())
+    return request<RecoFeedbackMap>("/v1/library/feedback", {
+      method: "POST",
+      body: JSON.stringify({ track: toBackendTrack(track), score }),
+    });
   if (isWailsRuntime()) return (await App.RateRecommendation(toBackendTrack(track), score)) ?? {};
   return setRecoFeedback(track.primaryArtist || track.artist, track.title, score);
 }
@@ -498,14 +502,14 @@ export async function listRelatedTracks(
 
 /** Автоподборка «Микс дня»: стабильна в течение суток, обновляется каждый день. */
 export async function listDailyMix(limit = 20): Promise<Track[]> {
-	if (hasApiV1Runtime()) return dailyMixV1(limit);
+  if (hasApiV1Runtime()) return dailyMixV1(limit);
   if (!isWailsRuntime()) return [];
   return mapTracks(await App.ListDailyMix(limit));
 }
 
 /** Автоподборка «Открытия недели»: стабильна в течение недели, обновляется раз в неделю. */
 export async function listWeeklyDiscoveries(limit = 20): Promise<Track[]> {
-	if (hasApiV1Runtime()) return weeklyDiscoveriesV1(limit);
+  if (hasApiV1Runtime()) return weeklyDiscoveriesV1(limit);
   if (!isWailsRuntime()) return [];
   return mapTracks(await App.ListWeeklyDiscoveries(limit));
 }
@@ -516,7 +520,7 @@ export async function listWeeklyDiscoveries(limit = 20): Promise<Track[]> {
  * пустой список.
  */
 export async function listNewReleases(limit = 40): Promise<Track[]> {
-	if (hasApiV1Runtime()) return newReleasesV1(limit);
+  if (hasApiV1Runtime()) return newReleasesV1(limit);
   if (!isWailsRuntime()) return [];
   return mapTracks(await App.ListNewReleases(limit));
 }
@@ -889,6 +893,11 @@ export function onSourceStatusChanged(handler: () => void): () => void {
 /** Подписка на изменение списка избранного. */
 export function onFavoritesChanged(handler: () => void): () => void {
   return onWailsEvent("favorites:changed", handler);
+}
+
+/** Подписка на изменения локальных пользовательских плейлистов. */
+export function onPlaylistsChanged(handler: () => void): () => void {
+  return onWailsEvent("playlists:changed", handler);
 }
 
 /** Подписка на изменение списка оповещений (backend пишет в SQLite и эмитит). */

@@ -197,11 +197,19 @@ func (e *Engine) CollectionProfile(ctx context.Context, now time.Time) Profile {
 				}
 			}
 			// A start is weak evidence. Saturate repeats so a loop cannot own the profile.
+			// Measured starts/seeks/errors are not taste evidence. Legacy history
+			// retains its old weak weight; actual qualified listening is stronger.
+			if row.EventID != "" && !row.Qualified {
+				continue
+			}
 			counts[k]++
 			if counts[k] > 5 {
 				continue
 			}
 			w := .25 * math.Exp2(-age.Hours()/(180*24)) / math.Sqrt(float64(counts[k]))
+			if row.Qualified {
+				w *= 3
+			}
 			add(t, w, false)
 			if counts[k] > 1 {
 				evidence[k] = true

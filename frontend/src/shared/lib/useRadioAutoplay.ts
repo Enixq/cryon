@@ -1,5 +1,5 @@
 import { hasApiV1Runtime } from "../api/v1";
-import { djRadio, resetDJSession, reportDJEvent } from "../api/intelligence";
+import { djRadio, resetDJSession, reportDJEvent, updateIntelligenceFlow } from "../api/intelligence";
 // Упреждающее дозаполнение радио-очереди («умная очередь» играет бесконечно).
 //
 // Прежняя логика запрашивала похожие треки в МОМЕНТ, когда очередь уже
@@ -35,12 +35,14 @@ export function startRadioAutoplay(): () => void {
   let anchorOffset = 0;
   let session = usePlayerStore.getState().radio;
   let seedId = usePlayerStore.getState().radioSeed?.id;
+  let flowId = usePlayerStore.getState().flowSessionId;
   let epoch = 0;
 
   const pump = () => {
     const state = usePlayerStore.getState();
-    if (state.radio !== session || state.radioSeed?.id !== seedId) {
+    if (state.radio !== session || state.radioSeed?.id !== seedId || state.flowSessionId !== flowId) {
       resetDJSession();
+      flowId = state.flowSessionId;
       seedId = state.radioSeed?.id;
       epoch++;
       session = state.radio;
@@ -50,6 +52,7 @@ export function startRadioAutoplay(): () => void {
     if (inflight || Date.now() < retryAt || hasNativeAndroidQueue()) return;
     if (!state.radio || !state.playbackOnThisDevice || state.queue.length === 0) return;
     const preparedOnly = state.queue.length - 1 - state.currentIndex > TAIL_TARGET;
+    if (flowId && preparedOnly) return;
     if (
       preparedOnly &&
       (!hasApiV1Runtime() ||
@@ -67,7 +70,9 @@ export function startRadioAutoplay(): () => void {
     inflight = true;
     // listRelatedTracks сам глотает сетевые ошибки и отдаёт пустой список,
     // поэтому здесь достаточно обработать «рекомендаций нет».
-    const relatedRequest = hasApiV1Runtime()
+    const relatedRequest = flowId
+      ? updateIntelligenceFlow({ action: "next", sessionId: flowId, limit: BATCH_SIZE }).then((r) => r.tracks)
+      : hasApiV1Runtime()
       ? djRadio(state.radioSeed, anchor, excluded, BATCH_SIZE, preparedOnly)
           .catch(() => [])
           .then(
@@ -88,7 +93,7 @@ export function startRadioAutoplay(): () => void {
           return;
         const prefix = latest.queue.slice(0, latest.currentIndex + 2);
         const known = new Set((preparedOnly ? prefix : latest.queue).map((track) => track.id));
-        const fresh = (related.some((t) => t.djPlanId) ? related : rankRadioTracks(related))
+        const fresh = (flowId || related.some((t) => t.djPlanId) ? related : rankRadioTracks(related))
           .filter((track) => !known.has(track.id))
           .slice(0, 12);
         if (fresh.length === 0) {

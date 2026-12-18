@@ -58,6 +58,7 @@ type SearchOutcome struct {
 }
 
 type SessionProfile struct {
+	Flow         *Flow         `json:"flow,omitempty"`
 	ID           string        `json:"id"`
 	Revision     uint64        `json:"revision"`
 	Mode         RadioMode     `json:"mode"`

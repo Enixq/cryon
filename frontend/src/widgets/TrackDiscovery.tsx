@@ -1,5 +1,6 @@
 import { useRecoFeedback } from "../shared/lib/useRecoFeedback";
 import { useEffect, useRef, useState } from "react";
+import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { Play, X } from "lucide-react";
 import { useUiStore } from "../store/uiStore";
@@ -111,6 +112,7 @@ export function TrackDiscovery() {
             <X />
           </button>
         </div>
+        {!sourceTrack && <Link to="/intelligence?kind=track" state={{ seed: track }} onClick={close} className="mb-4 w-fit rounded-xl border border-violet-400/30 bg-violet-500/10 px-4 py-2 text-sm text-violet-200">Открыть персональную радиосессию</Link>}
         {sourceTrack ? (
           <div className="mb-4 flex flex-wrap gap-2">
             {Object.values(SOURCES)

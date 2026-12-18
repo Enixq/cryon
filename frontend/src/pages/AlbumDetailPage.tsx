@@ -1,4 +1,4 @@
-import { ArrowLeft, Clock3, Play, ExternalLink } from "lucide-react";
+import { ArrowLeft, Clock3, Compass, Play, ExternalLink } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { reportDJEvent } from "../shared/api/intelligence";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
@@ -246,6 +246,16 @@ export function AlbumDetailPage() {
           >
             <ExternalLink size={16} />
             Открыть в источнике
+          </button>
+        )}
+        {artistName && (
+          <button
+            type="button"
+            onClick={() => navigate(`/universe?artist=${encodeURIComponent(artistName)}`)}
+            className="flex items-center gap-2 rounded-full border border-cyan-400/20 px-5 py-3 text-sm font-medium text-cyan-200 transition-colors hover:bg-cyan-400/10"
+          >
+            <Compass size={16} />
+            Исследовать исполнителя
           </button>
         )}
       </div>

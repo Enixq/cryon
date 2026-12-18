@@ -110,6 +110,24 @@ it("does not undo mute when a delayed HTML5 play starts its fade", async () => {
   unmount();
 });
 
+it("restores volume when advancing while animation frames are suspended", async () => {
+  const audio = document.createElement("audio");
+  vi.stubGlobal("Audio", vi.fn(function () { return audio; }));
+  vi.stubGlobal("requestAnimationFrame", vi.fn(() => 42));
+  vi.stubGlobal("cancelAnimationFrame", vi.fn());
+  vi.mocked(api.playerBackendAvailable).mockResolvedValue(false);
+  usePlaybackSettingsStore.setState({ crossfade: true });
+  const a=song("youtube:one"),b=song("youtube:two");
+  usePlayerStore.setState({queue:[a,b],currentIndex:0,volume:31,muted:false});
+  const {unmount}=renderHook(()=>useAudioEngine());
+  await waitFor(()=>expect(audio.src).toContain("/audio"));
+  audio.volume=0;
+  act(()=>usePlayerStore.getState().playTrack(b,[a,b]));
+  await waitFor(()=>expect(api.getPlaybackUrlForHtml5).toHaveBeenCalledWith(b.id));
+  await waitFor(()=>expect(audio.volume).toBeCloseTo(0.31));
+  unmount();
+});
+
 it("ignores Android snapshots older than the last observed transition", async () => {
   window.CryonAndroid = { nativePlay: vi.fn(), nativeStop: vi.fn(), nativeSetQueue: vi.fn() };
   const { unmount } = renderHook(() => useAudioEngine());
