@@ -17,7 +17,19 @@ permissions:
   contents: write
 
 jobs:
+  validate-release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Require release documentation before building
+        shell: bash
+        run: |
+          [[ "$RELEASE_VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          test -s "docs/releases/${RELEASE_VERSION}-notes.md"
+          test -s "docs/releases/${RELEASE_VERSION}-report.md"
+
   build-windows:
+    needs: validate-release
     runs-on: windows-latest
     steps:
       - name: Checkout
@@ -72,6 +84,7 @@ jobs:
           path: dist/*
 
   build-android:
+    needs: validate-release
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -208,9 +221,36 @@ jobs:
           test -s "docs/releases/${RELEASE_VERSION}-report.md"
           cp "docs/releases/${RELEASE_VERSION}-report.md" "dist/Cryon2-${RELEASE_VERSION}-REPORT.md"
 
-      - name: Create release
+      - name: Prepare release draft
         uses: softprops/action-gh-release@v2
         with:
           body_path: docs/releases/${{ env.RELEASE_VERSION }}-notes.md
           generate_release_notes: false
+          draft: true
           files: dist/*
+
+      - name: Verify updater assets before publishing
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const crypto = require('crypto');
+            const version = process.env.RELEASE_VERSION;
+            const required = ['windows-amd64.exe', 'windows-installer.exe', 'android-arm64.apk']
+              .map(platform => `Cryon2-${version}-${platform}`);
+            let release;
+            for (let attempt = 0; attempt < 10; attempt++) {
+              ({data: release} = await github.rest.repos.getReleaseByTag({...context.repo, tag: version}));
+              if (required.every(name => release.assets.some(asset => asset.name === name && /^sha256:[a-f0-9]{64}$/.test(asset.digest || '')))) break;
+              await new Promise(resolve => setTimeout(resolve, 3000));
+            }
+            for (const name of required) {
+              const asset = release.assets.find(asset => asset.name === name);
+              const bytes = fs.readFileSync(`dist/${name}`);
+              const digest = 'sha256:' + crypto.createHash('sha256').update(bytes).digest('hex');
+              const expectedUrl = `https://github.com/${context.repo.owner}/${context.repo.repo}/releases/download/${version}/${name}`;
+              if (!asset || asset.size !== bytes.length || asset.size <= 0 || asset.size > 300 * 1024 * 1024 || asset.digest !== digest || asset.browser_download_url !== expectedUrl) {
+                throw new Error(`Updater verification failed for ${name}; release remains a draft`);
+              }
+            }
+            await github.rest.repos.updateRelease({...context.repo, release_id: release.id, draft: false, prerelease: false, make_latest: 'true'});
