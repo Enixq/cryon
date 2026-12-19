@@ -1,13 +1,22 @@
-import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { FolderOpen, Check, CircleHelp, Download, RefreshCw, Music2, Link2, SlidersHorizontal, Settings2, Activity, Trash2, ChevronDown, ChevronUp } from "lucide-react";
+import { useEffect, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { cn } from "../../shared/lib/cn";
-import { ServiceIcon } from "../../shared/ui/ServiceIcon";
-import { hasNativeAndroidPlayer } from "../../shared/lib/nativeAndroidPlayer";
-import type { SourceId, Track } from "../../shared/types";
-import { apiV1BaseUrl, hasApiV1Runtime, spotifyFileImportV1 } from "../../shared/api/v1";
+import { apiV1BaseUrl } from "../../shared/api/v1";
 import { Section } from "./SettingsControls";
-import { getSetting, setSetting, setYandexToken, yandexTokenConnected, startYandexLogin, onYandexConnected, setLastFMKey, lastfmConnected, resetAllData, setSpotifyCredentials, spotifyConnected, setSoundCloudClientID, soundcloudConnected, setYouTubeAPIKey, youtubeConnected, importFavorites, importSpotifyLibraryExport, previewSpotifyLibraryExport, startSpotifyLogin, listAccountConnections, setOAuthApplicationConfig, type FavoritesImportResult } from "../../shared/api/client";
+import {
+  setYandexToken,
+  yandexTokenConnected,
+  startYandexLogin,
+  onYandexConnected,
+  setLastFMKey,
+  lastfmConnected,
+  setSpotifyCredentials,
+  spotifyConnected,
+  setSoundCloudClientID,
+  soundcloudConnected,
+  setYouTubeAPIKey,
+  youtubeConnected,
+} from "../../shared/api/client";
 
 interface SectionAnchorProps {
   anchorRef?: React.RefObject<HTMLDivElement | null>;
@@ -198,8 +207,8 @@ export function YandexTokenSection({ anchorRef }: SectionAnchorProps) {
   return (
     <Section
       anchorRef={anchorRef}
-      title="Yandex Music (необязательно)"
-      description="Подключите Яндекс Музыку, подтвердив вход в окне Яндекса. Токен сохранится автоматически. Также можно ввести его вручную."
+      title="Личный аккаунт Яндекса"
+      description="Войдите, чтобы слушать музыку и перенести избранное."
     >
       <div className="flex flex-col gap-3">
         <div className="flex items-center gap-2 text-xs">
@@ -220,7 +229,7 @@ export function YandexTokenSection({ anchorRef }: SectionAnchorProps) {
           disabled={saving}
           className="rounded-xl bg-[#ffdb4d] px-4 py-2.5 text-sm font-semibold text-black disabled:opacity-40"
         >
-          {saving ? "Получаем код…" : "Войти в Яндекс Музыку"}
+          {saving ? "Получаем код…" : connected ? "Сменить аккаунт" : "Войти в Яндекс Музыку"}
         </button>
         {deviceLogin && (
           <div className="rounded-xl bg-white/[0.06] p-4 text-sm text-slate-300">
@@ -264,10 +273,21 @@ export function YandexTokenSection({ anchorRef }: SectionAnchorProps) {
         <button
           onClick={loginViaBrowser}
           disabled={saving}
-          className="flex items-center justify-center gap-2 rounded-xl bg-[#ffdb4d] px-4 py-2.5 text-sm font-semibold text-black transition-colors hover:bg-[#ffd11a] disabled:opacity-40"
+          className="self-start rounded-lg px-2 py-2 text-sm text-slate-300 hover:text-white disabled:opacity-40"
         >
           {connected ? "Войти заново через браузер" : "Войти через браузер"}
         </button>
+
+        {connected && (
+          <button
+            type="button"
+            onClick={disconnect}
+            disabled={saving}
+            className="self-start rounded-lg px-2 py-2 text-sm text-slate-400 hover:bg-white/5 hover:text-white disabled:opacity-50"
+          >
+            Отключить аккаунт
+          </button>
+        )}
 
         {awaitingPaste && (
           <p className="text-xs text-slate-400">
@@ -292,7 +312,7 @@ export function YandexTokenSection({ anchorRef }: SectionAnchorProps) {
             </a>{" "}
             или через проект yandex-music-token / yandex-music-api (см. документацию на GitHub).
           </p>
-          <div className="mt-2 flex items-center gap-2">
+          <div className="mt-2 flex flex-wrap items-center gap-2">
             <input
               type="password"
               value={token}
@@ -319,15 +339,6 @@ export function YandexTokenSection({ anchorRef }: SectionAnchorProps) {
             >
               Вставить из буфера
             </button>
-            {connected && (
-              <button
-                onClick={disconnect}
-                disabled={saving}
-                className="rounded-lg bg-white/10 px-4 py-2.5 text-sm font-medium text-slate-300 transition-colors hover:bg-white/15 disabled:opacity-40"
-              >
-                Отключить
-              </button>
-            )}
           </div>
         </details>
       </div>
@@ -391,7 +402,7 @@ export function LastFMSection({ anchorRef }: SectionAnchorProps) {
     <Section
       anchorRef={anchorRef}
       title="Last.fm (необязательно)"
-      description="Рекомендации работают сразу, без ключей. Ключ Last.fm — необязательное улучшение: добавляет числовую близость артистов и жанровые теги, а также включает 2-хоповые «Открытия недели». Без него граф похожести берётся из Deezer (бесключево)."
+      description="Дополните рекомендации данными о похожих исполнителях и жанрах."
     >
       <div className="flex flex-col gap-3">
         <div className="flex items-center gap-2 text-xs">
@@ -402,7 +413,7 @@ export function LastFMSection({ anchorRef }: SectionAnchorProps) {
             )}
           />
           <span className={connected ? "text-emerald-400" : "text-slate-400"}>
-            {connected ? "Подключено" : "Не подключено (только офлайн-подборки)"}
+            {connected ? "Подключено" : "Не подключено · обычные рекомендации работают"}
           </span>
         </div>
 

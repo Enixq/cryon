@@ -1,3 +1,7 @@
+import { SOURCES } from "../sources";
+import type { SourceId } from "../types";
+import { ServiceIcon } from "./ServiceIcon";
+import { Toggle } from "../../pages/settings/SettingsControls";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   defaultVersionPreferences,
@@ -9,7 +13,7 @@ import {
   type VersionPreferences,
 } from "../api/v1";
 
-export function MusicSourcesSettings() {
+export function MusicSourcesSettings({ mode }: { mode: "services" | "versions" }) {
   const client = useQueryClient();
   const policy = useQuery({
     queryKey: ["musicSources"],
@@ -28,98 +32,127 @@ export function MusicSourcesSettings() {
   const change = (value: Partial<VersionPreferences>) => {
     if (preferences.data) versions.mutate({ ...preferences.data, versions: { ...v, ...value } });
   };
+  const roles = ["discovery", "playback"] as const;
   return (
-    <div className="my-3 space-y-4 rounded-xl border border-white/10 p-3 text-sm text-slate-300">
-      <p className="font-semibold text-white">Музыкальный поиск и воспроизведение</p>
-      <p className="text-xs text-slate-400">
-        Поиск изучает каталоги. Воспроизведение ищет доступный поток выбранной записи. Эти настройки
-        независимы.
-      </p>
-      {policy.data && (
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead>
-              <tr>
-                <th>Источник</th>
-                <th>Поиск</th>
-                <th>Воспроизведение</th>
-              </tr>
-            </thead>
-            <tbody>
-              {policy.data.sources.map((s) => (
-                <tr key={s.id} title={s.limitation} className="border-t border-white/5">
-                  <td className="py-2">
-                    {s.id}
-                    <span className="block text-slate-500">
-                      {s.ready ? "доступен для запросов" : "нужно подключение"}
-                    </span>
-                    <span className="block max-w-xs text-slate-500">{s.limitation}</span>
-                  </td>
-                  {(["discovery", "playback"] as const).map((role) => (
-                    <td key={role}>
-                      <input
-                        type="checkbox"
-                        aria-label={`${s.id}: ${role === "discovery" ? "поиск" : "воспроизведение"}`}
-                        checked={!!policy.data?.[role][s.id]}
-                        disabled={
-                          sources.isPending ||
-                          (role === "playback" && !s.functions.includes("playback"))
-                        }
-                        onChange={(e) =>
-                          sources.mutate({
-                            discovery: policy.data!.discovery,
-                            playback: policy.data!.playback,
-                            [role]: { ...policy.data![role], [s.id]: e.target.checked },
-                          })
-                        }
-                      />
-                    </td>
-                  ))}
+    <div className="space-y-3 text-sm text-slate-300">
+      {mode === "services" &&
+        (policy.data ? (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <thead className="text-xs text-slate-400">
+                <tr>
+                  <th className="pb-3 font-medium">Сервис</th>
+                  <th className="px-2 pb-3 text-center font-medium">Искать</th>
+                  <th className="px-2 pb-3 text-center font-medium">Слушать</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-      <fieldset disabled={!preferences.data || versions.isPending} className="space-y-2">
-        <legend className="mb-2 font-semibold text-white">Версии композиций</legend>
-        {(
-          [
-            ["preferOriginal", "Предпочитать Original / Uncensored"],
-            ["allowRadioEdits", "Разрешать Radio Edit"],
-            ["allowLive", "Разрешать Live"],
-            ["allowRemix", "Разрешать Remix"],
-            ["allowOtherVariants", "Разрешать Acoustic, Remaster и другие версии"],
-          ] as const
-        ).map(([key, label]) => (
-          <label key={key} className="flex items-center gap-2">
-            <input
-              type="checkbox"
-              checked={v[key]}
-              onChange={(e) => change({ [key]: e.target.checked })}
-            />
-            {label}
-          </label>
+              </thead>
+              <tbody className="divide-y divide-white/[0.06]">
+                {policy.data.sources.map((source) => (
+                  <tr key={source.id}>
+                    <td className="py-3">
+                      <div className="flex items-center gap-2">
+                        {SOURCES[source.id as SourceId] && (
+                          <ServiceIcon id={source.id as SourceId} size={28} badge />
+                        )}
+                        <span>
+                          <span className="block font-medium text-white">
+                            {SOURCES[source.id as SourceId]?.name ?? source.id}
+                          </span>
+                          {!source.ready && (
+                            <span className="text-xs text-slate-500">Требует подключения</span>
+                          )}
+                        </span>
+                      </div>
+                    </td>
+                    {roles.map((role) => {
+                      const allowed = role !== "playback" || source.functions.includes("playback");
+                      return (
+                        <td
+                          key={role}
+                          className="px-2 text-center"
+                          title={!allowed ? "Воспроизведение недоступно" : undefined}
+                        >
+                          {allowed ? (
+                            <input
+                              type="checkbox"
+                              className="h-4 w-4 accent-[var(--app-accent)]"
+                              aria-label={
+                                (SOURCES[source.id as SourceId]?.name ?? source.id) +
+                                ": " +
+                                (role === "discovery" ? "поиск" : "воспроизведение")
+                              }
+                              checked={Boolean(policy.data?.[role][source.id])}
+                              disabled={sources.isPending}
+                              onChange={(event) =>
+                                sources.mutate({
+                                  discovery: policy.data!.discovery,
+                                  playback: policy.data!.playback,
+                                  [role]: {
+                                    ...policy.data![role],
+                                    [source.id]: event.target.checked,
+                                  },
+                                })
+                              }
+                            />
+                          ) : (
+                            <span className="text-slate-500">—</span>
+                          )}
+                        </td>
+                      );
+                    })}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <p className="text-xs text-slate-400">
+            {policy.isFetching ? "Загружаем сервисы…" : "Настройки сервисов доступны в приложении."}
+          </p>
         ))}
-        <label className="flex items-center justify-between gap-2">
-          Explicit / 18+
-          <select
-            className="rounded bg-slate-800 p-2"
-            value={v.explicitPolicy}
-            onChange={(e) =>
-              change({ explicitPolicy: e.target.value as VersionPreferences["explicitPolicy"] })
-            }
-          >
-            <option value="allow">Разрешать</option>
-            <option value="avoid">Исключать известный Explicit</option>
-            <option value="only">Только подтверждённый Explicit</option>
-          </select>
-        </label>
-        <p className="text-xs text-slate-500">
-          Explicit не означает Original. Unknown означает, что источник не подтвердил версию или
-          рейтинг контента.
-        </p>
-      </fieldset>
+      {mode === "versions" && (
+        <fieldset
+          disabled={!preferences.data || versions.isPending}
+          className="divide-y divide-white/[0.06]"
+        >
+          {(
+            [
+              ["preferOriginal", "Предпочитать оригинальную запись"],
+              ["allowRadioEdits", "Разрешать версии для радио"],
+              ["allowLive", "Разрешать концертные записи"],
+              ["allowRemix", "Разрешать ремиксы"],
+              ["allowOtherVariants", "Разрешать акустические и другие версии"],
+            ] as const
+          ).map(([key, label]) => (
+            <Toggle
+              key={key}
+              label={label}
+              checked={v[key]}
+              disabled={!preferences.data || versions.isPending}
+              onChange={(checked) => change({ [key]: checked })}
+            />
+          ))}
+          <label className="flex flex-wrap items-center justify-between gap-2 py-3 text-white">
+            Контент с ненормативной лексикой
+            <select
+              className="rounded-lg border border-white/10 bg-slate-800 p-2 text-sm"
+              value={v.explicitPolicy}
+              onChange={(event) =>
+                change({
+                  explicitPolicy: event.target.value as VersionPreferences["explicitPolicy"],
+                })
+              }
+            >
+              <option value="allow">Разрешать</option>
+              <option value="avoid">По возможности исключать</option>
+              <option value="only">Только подтверждённый 18+</option>
+            </select>
+          </label>
+          <p className="pt-3 text-xs text-slate-400">
+            Настройка учитывает пометки сервиса о содержании записи.
+          </p>
+        </fieldset>
+      )}
       {(sources.isError || versions.isError || policy.isError || preferences.isError) && (
         <p role="alert" className="text-rose-300">
           Не удалось загрузить или сохранить настройки. Повторите попытку.

@@ -16,7 +16,9 @@ type Comparison = {
   familiarTracks: domain.Track[];
   adventurousTracks: domain.Track[];
 };
-export function RecommendationSettings() {
+export function RecommendationSettings({
+  includeIntelligence = true,
+}: { includeIntelligence?: boolean } = {}) {
   const feedback = useRecoFeedback();
   const [value, setValue] = useState(50);
   const [engine, setEngine] = useState("v1");
@@ -27,7 +29,9 @@ export function RecommendationSettings() {
   const [rating, setRating] = useState("");
   const queryClient = useQueryClient();
   useEffect(() => {
-    void getSetting("reco.engine").then((raw) => setEngine(raw === "v2" ? "v2" : "v1")).catch(() => {});
+    void getSetting("reco.engine")
+      .then((raw) => setEngine(raw === "v2" ? "v2" : "v1"))
+      .catch(() => {});
     void getSetting("recommendations.adventure")
       .then((raw) => {
         if (raw) setValue(Math.max(0, Math.min(100, Number(raw) || 0)));
@@ -69,7 +73,7 @@ export function RecommendationSettings() {
   return (
     <>
       {" "}
-      <IntelligenceSettings />
+      {includeIntelligence && <IntelligenceSettings />}
       {feedback.blockedArtists.length > 0 && (
         <section className="mb-5 rounded-2xl border border-white/10 p-5">
           <h2 className="font-semibold text-white">Не рекомендовать исполнителей</h2>
@@ -95,18 +99,23 @@ export function RecommendationSettings() {
       )}
       <section className="mb-5 break-inside-avoid rounded-2xl border border-white/10 bg-white/[.025] p-5">
         <h2 className="text-lg font-semibold text-white">Рекомендации</h2>
-        <label className="mt-4 block text-sm text-slate-200" htmlFor="reco-engine">Рекомендательный движок</label>
-        <select id="reco-engine" value={engine} onChange={(event) => setEngine(event.target.value)} className="mt-2 w-full rounded-lg border border-white/10 bg-slate-800 p-2 text-sm text-white">
+        <label className="mt-4 block text-sm text-slate-200" htmlFor="reco-engine">
+          Алгоритм подбора
+        </label>
+        <select
+          id="reco-engine"
+          value={engine}
+          onChange={(event) => setEngine(event.target.value)}
+          className="mt-2 w-full rounded-lg border border-white/10 bg-slate-800 p-2 text-sm text-white"
+        >
           <option value="v1">Cryon v1</option>
           <option value="v2">Recommender v2 (экспериментальный)</option>
         </select>
         <p className="mt-2 text-sm text-slate-400">
-          Выбор действует во всём приложении в разделах «Для вас», миксах, открытиях недели,
-          радаре новинок, радио, похожих треках, Cryon DJ и персональных рекомендациях Universe.
-          Чарты, избранное, история и ручные плейлисты сохраняют свои исходные источники данных.
+          Определяет, как Cryon составляет персональные подборки, радио и миксы.
         </p>
         <label className="mt-4 block text-sm text-slate-200" htmlFor="adventure">
-          Авантюрность · {value}%
+          Открывать новую музыку · {value}%
         </label>
         <input
           id="adventure"
@@ -134,7 +143,7 @@ export function RecommendationSettings() {
             onClick={() => void compare()}
             className="rounded-lg bg-white/5 px-3 py-2 text-sm text-slate-200 disabled:opacity-40"
           >
-            Сравнить подборки A/B
+            Сравнить подборки
           </button>
         </div>
         {busy && (

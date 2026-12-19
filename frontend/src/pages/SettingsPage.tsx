@@ -1,43 +1,48 @@
-import { Section, Toggle } from "./settings/SettingsControls";
+import { Section, Toggle, SettingsDisclosure } from "./settings/SettingsControls";
 import { UpdateSection, ResetDataSection, relativeTime } from "./settings/AppSettings";
 import { AccountConnectionsSection } from "./settings/AccountConnectionsSection";
 import { ImportFavoritesSection } from "./settings/ImportFavoritesSection";
-import { YandexTokenSection, LastFMSection, SpotifySection, SoundCloudSection, YouTubeSection } from "./settings/SourceConnections";
+import {
+  YandexTokenSection,
+  LastFMSection,
+  SpotifySection,
+  SoundCloudSection,
+  YouTubeSection,
+} from "./settings/SourceConnections";
 import { MusicSourcesSettings } from "../shared/ui/MusicSourcesSettings";
 import { MusicDiscoveryDiagnostics } from "../shared/ui/MusicDiscoveryDiagnostics";
 import {
-  FolderOpen,
-  Check,
   CircleHelp,
   Download,
+  FolderOpen,
   RefreshCw,
-  Music2,
-  Link2,
   SlidersHorizontal,
-  Settings2,
-  Activity,
   Trash2,
   ChevronDown,
   ChevronUp,
+  ChevronRight,
+  UserRound,
 } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient, useMutation } from "@tanstack/react-query";
 import { SOURCES, sourceName } from "../shared/sources";
 import { cn } from "../shared/lib/cn";
 import { formatDuration } from "../shared/lib/format";
-import type { SourceId, Track } from "../shared/types";
+import type { SourceId } from "../shared/types";
 import { ServiceIcon } from "../shared/ui/ServiceIcon";
-import { PageHeader } from "../shared/ui/PageHeader";
 import { VKWebConnection } from "../shared/ui/VKWebConnection";
-import { ReceiveTrackButton } from "../shared/ui/ReceiveTrackButton";
 import { RecommendationSettings } from "../shared/ui/RecommendationSettings";
-import { CloudProfiles } from "../shared/ui/CloudProfiles";
-import { TabBar, type TabItem } from "../shared/ui/TabBar";
+import { IntelligenceSettings } from "../shared/ui/IntelligenceSettings";
+import { SettingsCatalog, SettingsPanelHeader } from "./settings/SettingsNavigation";
+import {
+  findSettingsCategory,
+  LEGACY_SECTION_TO_CATEGORY,
+  type SettingsCategoryId,
+} from "./settings/settingsCatalog";
 import { useUiStore } from "../store/uiStore";
 import { usePlaybackSettingsStore } from "../store/playbackSettingsStore";
 import { usePlaybackDiagnosticsStore } from "../store/playbackDiagnosticsStore";
-import { useFavoriteIds } from "../shared/lib/useFavorites";
 import {
   addLocalFolder,
   getSetting,
@@ -48,43 +53,16 @@ import {
   scanDeviceMusic,
   removeLocalFolder,
   setSetting,
-  setYandexToken,
-  yandexTokenConnected,
-  startYandexLogin,
-  onYandexConnected,
-  setLastFMKey,
-  lastfmConnected,
-  resetAllData,
-  setSpotifyCredentials,
-  spotifyConnected,
-  setSoundCloudClientID,
-  soundcloudConnected,
-  setYouTubeAPIKey,
-  youtubeConnected,
-  importFavorites,
-  importSpotifyLibraryExport,
-  previewSpotifyLibraryExport,
-  startSpotifyLogin,
-  listAccountConnections,
-  setOAuthApplicationConfig,
   validateSource,
-  type FavoritesImportResult,
 } from "../shared/api/client";
 import {
-  apiV1BaseUrl,
   hasApiV1Runtime,
   playbackPreferencesV1,
   setPlaybackPreferencesV1,
-  spotifyFileImportV1,
   type PlaybackPreferencesV1,
 } from "../shared/api/v1";
-import { mapTracks, splitTrackId } from "../shared/api/mappers";
 import { hasNativeAndroidPlayer } from "../shared/lib/nativeAndroidPlayer";
-import type { domain } from "../../wailsjs/go/models";
 
-// Ключи персистентных настроек в хранилище. Плавный переход и нормализация
-// хранятся под ключами playback.crossfade / playback.normalizeVolume внутри
-// playbackSettingsStore; здесь остаётся только «высокое качество».
 const KEY_HIGH_QUALITY = "playback.highQuality";
 const DEFAULT_PLAYBACK_PREFERENCES: PlaybackPreferencesV1 = {
   preferLocal: false,
@@ -95,24 +73,30 @@ const DEFAULT_PLAYBACK_PREFERENCES: PlaybackPreferencesV1 = {
 const PLAYBACK_SOURCE_ORDER: SourceId[] = ["soundcloud", "youtube", "local", "yandex", "vk"];
 const VALIDATABLE_SOURCE_IDS: SourceId[] = ["yandex", "spotify", "youtube"];
 
-type SettingsTab = "sources" | "library" | "playback" | "recommendations" | "diagnostics" | "app";
-
-const SETTINGS_TABS: TabItem<SettingsTab>[] = [
-  { id: "sources", label: "Источники музыки", icon: Link2 },
-  { id: "library", label: "Библиотека", icon: Music2 },
-  { id: "playback", label: "Звук и воспроизведение", icon: SlidersHorizontal },
-  { id: "recommendations", label: "Рекомендации и Intelligence", icon: SlidersHorizontal },
-  { id: "app", label: "Приложение", icon: Settings2 },
-];
-
 export function SettingsPage() {
   const [params, setParams] = useSearchParams();
-  const requestedTab = params.get("section") || "sources";
-  const tab: SettingsTab = (["sources", "library", "playback", "recommendations", "diagnostics", "app"] as string[]).includes(requestedTab) ? requestedTab as SettingsTab : "sources";
-  const setTab = (next: SettingsTab) => setParams({ section: next });
-  // Плавный переход и нормализация живут в сторе: их переключение должно сразу
-  // влиять на живой движок (audioEngine подписан на стор), а не только писать
-  // ключ в базу. Стор сам персистит значения теми же ключами playback.*.
+  const oldSection = params.get("section");
+  const requestedCategory =
+    params.get("category") || (oldSection ? LEGACY_SECTION_TO_CATEGORY[oldSection] : null);
+  const legacyImport = requestedCategory === "connections" && params.get("panel") === "imports";
+  const activeCategory = findSettingsCategory(legacyImport ? "music" : requestedCategory);
+  const panel = legacyImport ? "collection" : params.get("panel");
+  const service =
+    params.get("service") || (panel && panel.startsWith("service-") ? panel.slice(8) : null);
+  const selectCategory = (category: SettingsCategoryId) => setParams({ category });
+  const selectPanel = (category: SettingsCategoryId, nextPanel: string) =>
+    setParams({ category, panel: nextPanel });
+  const chooseService = (id: SourceId) =>
+    setParams(
+      service === id ? { category: "connections" } : { category: "connections", service: id },
+    );
+
+  useEffect(() => {
+    if (!panel) return;
+    const group = document.getElementById("settings-" + panel);
+    group?.scrollIntoView?.({ block: "start", behavior: "smooth" });
+  }, [panel, activeCategory?.id]);
+
   const crossfade = usePlaybackSettingsStore((s) => s.crossfade);
   const setCrossfade = usePlaybackSettingsStore((s) => s.setCrossfade);
   const normalizeVolume = usePlaybackSettingsStore((s) => s.normalizeVolume);
@@ -121,13 +105,6 @@ export function SettingsPage() {
   // Пока настройки не загружены из хранилища, не пишем их обратно (чтобы не
   // затереть сохранённые значения дефолтами при первом рендере).
   const [loaded, setLoaded] = useState(false);
-  const yandexConfigRef = useRef<HTMLDivElement | null>(null);
-  const localConfigRef = useRef<HTMLDivElement | null>(null);
-  const lastfmConfigRef = useRef<HTMLDivElement | null>(null);
-  const spotifyConfigRef = useRef<HTMLDivElement | null>(null);
-  const soundcloudConfigRef = useRef<HTMLDivElement | null>(null);
-  const youtubeConfigRef = useRef<HTMLDivElement | null>(null);
-  const vkConfigRef = useRef<HTMLDivElement | null>(null);
   const queryClient = useQueryClient();
   const setEqualizerOpen = useUiStore((s) => s.setEqualizerOpen);
   const playbackDiagnostics = usePlaybackDiagnosticsStore((s) => s.items);
@@ -198,54 +175,6 @@ export function SettingsPage() {
       ),
     });
   };
-
-  // Каждый источник ведёт к своей секции настройки. Раньше все варианты
-  // прокручивали к Yandex — теперь у каждого сервиса собственный якорь.
-  const configRefs: Partial<Record<SourceId, RefObject<HTMLDivElement | null>>> = {
-    vk: vkConfigRef,
-    yandex: yandexConfigRef,
-    local: localConfigRef,
-    spotify: spotifyConfigRef,
-    soundcloud: soundcloudConfigRef,
-    youtube: youtubeConfigRef,
-  };
-
-  // На какой вкладке живёт секция настройки источника. Кнопка «Подключить» в
-  // обзоре источников (вкладка «Музыка») переключает на нужную вкладку и уже
-  // там прокручивает к секции.
-  const configTab: Partial<Record<SourceId, SettingsTab>> = {
-    vk: "sources",
-    yandex: "sources",
-    spotify: "sources",
-    soundcloud: "sources",
-    youtube: "sources",
-    local: "library",
-  };
-
-  // Отложенная прокрутка: секция может находиться на другой вкладке, которая
-  // ещё не смонтирована. Сначала переключаем вкладку, затем в эффекте (когда
-  // ref уже заполнен) прокручиваем к секции.
-  const [pendingScroll, setPendingScroll] = useState<SourceId | null>(null);
-
-  const focusConfigSection = (id: SourceId) => {
-    const targetTab = configTab[id];
-    if (targetTab && targetTab !== tab) {
-      setTab(targetTab);
-      setPendingScroll(id);
-      return;
-    }
-    configRefs[id]?.current?.scrollIntoView({ behavior: "smooth", block: "start" });
-  };
-
-  useEffect(() => {
-    if (!pendingScroll) return;
-    const ref = configRefs[pendingScroll];
-    if (ref?.current) {
-      ref.current.scrollIntoView({ behavior: "smooth", block: "start" });
-      setPendingScroll(null);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tab, pendingScroll]);
 
   const { data: folders = [] } = useQuery({
     queryKey: ["localFolders"],
@@ -326,334 +255,544 @@ export function SettingsPage() {
     onSettled: () => queryClient.invalidateQueries({ queryKey: ["sourceStatus"] }),
   });
 
+  if (!activeCategory)
+    return <SettingsCatalog onSelectCategory={selectCategory} onSelectPanel={selectPanel} />;
+
+  const group = (id: string, children: React.ReactNode) => (
+    <div id={"settings-" + id} className="flex scroll-mt-5 flex-col gap-4">
+      {children}
+    </div>
+  );
+
   return (
-    <div className="flex max-w-5xl flex-col gap-6 py-2">
-      <PageHeader title="Настройки" icon={Settings2} />
-      <Link to="/profile" className="self-start text-sm text-violet-300 hover:text-white">Профиль и синхронизация</Link>
+    <div className="mx-auto flex w-full max-w-4xl flex-col gap-5 py-2">
+      <SettingsPanelHeader
+        category={activeCategory}
+        title={activeCategory.title}
+        description={activeCategory.description}
+        onBack={() => setParams({})}
+        onSelectCategory={selectCategory}
+      />
 
-      {/* Тематические группы настроек. Диагностика открывается ниже как расширенный раздел. */}
-      <TabBar tabs={SETTINGS_TABS} active={tab} onChange={setTab} />
-      <details className="rounded-xl border border-white/10 bg-white/[.02] px-4 py-3">
-        <summary className="cursor-pointer text-sm font-medium text-slate-300">Дополнительно</summary>
-        <div className="mt-3 flex flex-wrap items-center justify-between gap-3 text-sm text-slate-400">
-          <span>Диагностика источников, поиск проблем и технические журналы.</span>
-          <button type="button" onClick={() => setTab("diagnostics")} className="rounded-lg bg-white/10 px-3 py-1.5 text-slate-200 hover:bg-white/15">Открыть диагностику</button>
-        </div>
-      </details>
-
-      {/* ── Библиотека ─────────────────────────────────────────────────── */}
-      {tab === "library" && (
-        <div className="columns-1 gap-5 lg:columns-2">
-          {/* Локальная библиотека — самый простой путь «работает из коробки». */}
-          <Section
-            title="Локальная библиотека"
-            description="Укажите папку с музыкой — Cryon найдёт файлы, метаданные и обложки. Этого достаточно, чтобы начать слушать."
-            anchorRef={localConfigRef}
-          >
-            <div className="flex flex-col gap-2">
-              {folders.map((f) => (
-                <div key={f} className="flex items-center gap-3 rounded-xl bg-white/[0.05] p-3">
-                  <FolderOpen size={18} className="text-slate-400" />
-                  <span className="flex-1 truncate font-mono text-sm text-slate-300">{f}</span>
-                  <button
-                    onClick={() => removeFolderMutation.mutate(f)}
-                    className="text-sm text-slate-400 transition-colors hover:text-white"
-                  >
-                    Удалить
-                  </button>
-                </div>
-              ))}
-              <button
-                onClick={() => scanDeviceMutation.mutate()}
-                disabled={scanDeviceMutation.isPending}
-                className="flex items-center justify-center gap-2 rounded-xl border border-[#a855f7]/40 bg-[#a855f7]/10 py-3 text-sm text-[#d8b4fe] transition-colors hover:bg-[#a855f7]/20 disabled:opacity-50"
-              >
-                <RefreshCw size={16} />
-                {scanDeviceMutation.isPending
-                  ? "\u0421\u043a\u0430\u043d\u0438\u0440\u043e\u0432\u0430\u043d\u0438\u0435\u2026"
-                  : "\u0421\u043a\u0430\u043d\u0438\u0440\u043e\u0432\u0430\u0442\u044c \u043c\u0443\u0437\u044b\u043a\u0443 \u043d\u0430 \u0442\u0435\u043b\u0435\u0444\u043e\u043d\u0435"}
-              </button>
-              <button
-                onClick={() => addFolderMutation.mutate()}
-                disabled={addFolderMutation.isPending}
-                className="flex items-center justify-center gap-2 rounded-xl border border-dashed border-white/15 py-3 text-sm text-slate-400 transition-colors hover:border-white/30 hover:text-white disabled:opacity-50"
-              >
-                <FolderOpen size={16} />
-                {addFolderMutation.isPending ? "Сканирование…" : "Добавить папку"}
-              </button>
-            </div>
-          </Section>
-
-          <ImportFavoritesSection />
-        </div>
-      )}
-
-      {/* ── Источники музыки ───────────────────────────────────────────── */}
-      {tab === "sources" && (
-        <div className="columns-1 gap-5 lg:columns-2">
-          <Section
-            title="Источники музыки"
-            description="Все сервисы управляются здесь: подключение, статус и доступность поиска и воспроизведения."
-          >
-            <div className="flex flex-col gap-2">
-              {servicesLoading ? (
-                <div className="rounded-xl bg-white/[0.05] p-4 text-sm text-slate-400">Загрузка статуса сервисов…</div>
-              ) : services.map((s) => {
-                const meta = SOURCES[s.id];
-                const canValidate = VALIDATABLE_SOURCE_IDS.includes(s.id);
-                return (
-                  <div key={s.id} className="flex items-center gap-3 rounded-xl bg-white/[0.05] p-3">
-                    <ServiceIcon id={s.id} size={32} badge />
-                    <div className="min-w-0 flex-1">
-                      <div className="font-medium text-white">{meta.name}</div>
-                      <div className="text-xs text-slate-400">
-                        {s.error || (s.connected ? "Готово к поиску и воспроизведению" : "Требует настройки")}
-                      </div>
-                    </div>
-                    {canValidate && (
-                      <button
-                        type="button"
-                        onClick={() => validateSourceMutation.mutate(s.id)}
-                        disabled={validateSourceMutation.isPending}
-                        aria-label={`Проверить ${meta.name}`}
-                        title="Проверить подключение"
-                        className="grid h-9 w-9 place-items-center rounded-lg bg-white/10 text-slate-300 hover:bg-white/15 disabled:opacity-50"
-                      >
-                        <RefreshCw size={16} className={validateSourceMutation.isPending ? "animate-spin" : undefined} />
-                      </button>
-                    )}
-                    <button type="button" onClick={() => focusConfigSection(s.id)} className="rounded-lg bg-white/10 px-3 py-1.5 text-sm text-slate-200 hover:bg-white/15">
-                      {s.connected ? "Настроить" : "Подключить"}
+      {activeCategory.id === "music" && (
+        <>
+          {group(
+            "library",
+            <Section
+              title="Локальная библиотека"
+              description="Добавьте папки с музыкой на этом устройстве."
+            >
+              <div className="flex flex-col gap-2">
+                {folders.map((f) => (
+                  <div key={f} className="flex items-center gap-3 rounded-xl bg-white/[0.05] p-3">
+                    <FolderOpen size={18} className="text-slate-400" />
+                    <span className="flex-1 truncate font-mono text-sm text-slate-300">{f}</span>
+                    <button
+                      onClick={() => removeFolderMutation.mutate(f)}
+                      className="text-sm text-slate-400 transition-colors hover:text-white"
+                    >
+                      Удалить
                     </button>
                   </div>
-                );
-              })}
-            </div>
-          </Section>
-          <YandexTokenSection anchorRef={yandexConfigRef} />
-          <LastFMSection anchorRef={lastfmConfigRef} />
-          <SpotifySection anchorRef={spotifyConfigRef} />
-          <SoundCloudSection anchorRef={soundcloudConfigRef} />
-          <YouTubeSection anchorRef={youtubeConfigRef} />
-          <div ref={vkConfigRef}>
-            <VKWebConnection />
-          </div>
-          <AccountConnectionsSection />
-          <Section title="Приоритет и правила выбора источника" description="Если композиция доступна в нескольких местах, Cryon использует этот порядок и предпочтения.">
-            <MusicSourcesSettings />
-            <div className="flex flex-col gap-1">
-              <Toggle label="Предпочитать локальную копию" checked={playbackPreferences.preferLocal} onChange={(preferLocal) => playbackPreferencesMutation.mutate({ ...playbackPreferences, preferLocal })} />
-            </div>
-            <div className="mt-3 border-t border-white/8 pt-3"><div className="mb-2 text-sm text-slate-300">Приоритет сервисов</div><div className="flex flex-col gap-1">{orderedPlaybackSources.map((source, index) => <div key={source} className="flex items-center gap-3 rounded-xl bg-white/[0.05] p-2"><ServiceIcon id={source} size={28} badge /><span className="flex-1 text-sm text-white">{SOURCES[source].name}</span><button type="button" onClick={() => movePlaybackSource(source, -1)} disabled={index === 0 || playbackPreferencesMutation.isPending} className="grid h-8 w-8 place-items-center rounded-lg text-slate-400 hover:bg-white/10 disabled:opacity-30" title="Поднять приоритет"><ChevronUp size={16} /></button><button type="button" onClick={() => movePlaybackSource(source, 1)} disabled={index === orderedPlaybackSources.length - 1 || playbackPreferencesMutation.isPending} className="grid h-8 w-8 place-items-center rounded-lg text-slate-400 hover:bg-white/10 disabled:opacity-30" title="Понизить приоритет"><ChevronDown size={16} /></button></div>)}</div></div>
-          </Section>
-        </div>
-      )}
-
-      {tab === "recommendations" && (
-        <div className="max-w-3xl"><RecommendationSettings /></div>
-      )}
-
-      {/* ── Звук ───────────────────────────────────────────────────────── */}
-      {tab === "playback" && (
-        <div className="columns-1 gap-5 lg:columns-2">
-          <Section title="Воспроизведение" description="Поведение плеера при проигрывании музыки.">
-            <div className="flex flex-col gap-1">
-              <Toggle
-                label="Плавный переход между треками"
-                checked={crossfade}
-                onChange={setCrossfade}
-              />
-              <Toggle
-                label="Нормализация громкости"
-                checked={normalizeVolume}
-                onChange={setNormalizeVolume}
-              />
-              <Toggle
-                label="Высокое качество звука"
-                checked={highQuality}
-                onChange={setHighQuality}
-              />
-            </div>
-          </Section>
-
-          <Section
-            title="Эквалайзер"
-            description="Тонкая настройка звучания: 5 полос и готовые пресеты. Работает и для mpv, и для встроенного плеера."
-          >
-            <button
-              type="button"
-              onClick={() => setEqualizerOpen(true)}
-              className="flex w-full items-center justify-center gap-2 rounded-xl border border-white/10 bg-white/5 py-3 text-sm text-slate-200 transition-colors hover:border-[var(--app-accent)] hover:text-white"
-            >
-              <SlidersHorizontal size={17} /> Открыть эквалайзер
-            </button>
-          </Section>
-
-        </div>
-      )}
-
-      {/* ── Диагностика ───────────────────────────────────────────────── */}
-      {tab === "diagnostics" && (
-        <div className="columns-1 gap-5 lg:columns-2">
-          <MusicDiscoveryDiagnostics />
-          <Section
-            title="Переключения и ошибки"
-            description="Последние события воспроизведения на этом устройстве."
-          >
-            {playbackDiagnostics.length === 0 ? (
-              <p className="rounded-xl bg-white/[0.05] p-3 text-sm text-slate-400">
-                За последнее время проблем с воспроизведением не было.
-              </p>
-            ) : (
-              <div className="flex flex-col gap-2">
-                <div className="flex items-center justify-end gap-2">
+                ))}
+                {hasNativeAndroidPlayer() && (
                   <button
-                    type="button"
-                    onClick={exportPlaybackDiagnostics}
-                    className="inline-flex items-center gap-2 rounded-lg px-3 py-2 text-xs text-slate-300 transition-colors hover:bg-white/10 hover:text-white"
+                    onClick={() => scanDeviceMutation.mutate()}
+                    disabled={scanDeviceMutation.isPending}
+                    className="flex items-center justify-center gap-2 rounded-xl border border-[#a855f7]/40 bg-[#a855f7]/10 py-3 text-sm text-[#d8b4fe] transition-colors hover:bg-[#a855f7]/20 disabled:opacity-50"
                   >
-                    <Download size={16} /> Сохранить отчёт
+                    <RefreshCw size={16} />
+                    {scanDeviceMutation.isPending
+                      ? "\u0421\u043a\u0430\u043d\u0438\u0440\u043e\u0432\u0430\u043d\u0438\u0435\u2026"
+                      : "\u0421\u043a\u0430\u043d\u0438\u0440\u043e\u0432\u0430\u0442\u044c \u043c\u0443\u0437\u044b\u043a\u0443 \u043d\u0430 \u0442\u0435\u043b\u0435\u0444\u043e\u043d\u0435"}
                   </button>
-                  <button
-                    type="button"
-                    onClick={clearPlaybackDiagnostics}
-                    className="grid h-8 w-8 place-items-center rounded-lg text-slate-400 transition-colors hover:bg-white/10 hover:text-white"
-                    title="Очистить историю"
-                    aria-label="Очистить историю диагностики"
-                  >
-                    <Trash2 size={16} />
-                  </button>
-                </div>
-                {playbackDiagnostics.map((event) => {
-                  const switched = event.kind === "fallback" && event.toSource;
-                  return (
-                    <div key={event.id} className="rounded-xl bg-white/[0.05] p-3">
-                      <div className="flex items-start justify-between gap-3">
-                        <div className="min-w-0">
-                          <div
-                            className={
-                              switched || event.kind === "started"
-                                ? "text-sm font-medium text-emerald-300"
-                                : "text-sm font-medium text-amber-300"
-                            }
-                          >
-                            {event.kind === "started"
-                              ? "Воспроизведение началось"
-                              : switched
-                                ? "Источник переключён"
-                                : "Воспроизведение остановлено"}
-                          </div>
-                          <div className="truncate text-sm text-white">
-                            {event.artist} — {event.title}
-                          </div>
-                        </div>
-                        <span className="shrink-0 text-[11px] text-slate-500">
-                          {relativeTime(event.createdAt)}
-                        </span>
+                )}
+                <button
+                  onClick={() => addFolderMutation.mutate()}
+                  disabled={addFolderMutation.isPending}
+                  className="flex items-center justify-center gap-2 rounded-xl border border-dashed border-white/15 py-3 text-sm text-slate-400 transition-colors hover:border-white/30 hover:text-white disabled:opacity-50"
+                >
+                  <FolderOpen size={16} />
+                  {addFolderMutation.isPending ? "Сканирование…" : "Добавить папку"}
+                </button>
+              </div>
+            </Section>,
+          )}
+          {group(
+            "sources",
+            <>
+              <Section
+                title="Где искать и слушать музыку"
+                description="Выберите сервисы, в которых Cryon ищет треки и откуда их воспроизводит."
+              >
+                <MusicSourcesSettings mode="services" />
+                <button
+                  onClick={() => selectCategory("connections")}
+                  className="self-start text-sm text-[var(--app-accent)] hover:underline"
+                >
+                  Управлять подключениями
+                </button>
+              </Section>
+              <Section
+                title="Выбор записи"
+                description="Если трек найден в нескольких сервисах, Cryon учитывает эти предпочтения."
+              >
+                <Toggle
+                  label="Предпочитать музыку с устройства"
+                  description="Не использовать интернет, если трек уже есть в вашей библиотеке."
+                  checked={playbackPreferences.preferLocal}
+                  onChange={(preferLocal) =>
+                    playbackPreferencesMutation.mutate({ ...playbackPreferences, preferLocal })
+                  }
+                />
+                <SettingsDisclosure
+                  title="Порядок сервисов"
+                  description="Какой сервис проверять первым"
+                  defaultOpen={panel === "sources"}
+                >
+                  <div className="flex flex-col divide-y divide-white/[0.06]">
+                    {orderedPlaybackSources.map((source, index) => (
+                      <div key={source} className="flex items-center gap-3 py-2">
+                        <span className="w-5 text-center text-xs text-slate-500">{index + 1}</span>
+                        <ServiceIcon id={source} size={28} badge />
+                        <span className="flex-1 text-sm text-white">{SOURCES[source].name}</span>
+                        <button
+                          type="button"
+                          onClick={() => movePlaybackSource(source, -1)}
+                          disabled={index === 0 || playbackPreferencesMutation.isPending}
+                          className="grid h-8 w-8 place-items-center rounded-lg text-slate-400 hover:bg-white/10 disabled:opacity-30"
+                          aria-label={"Поднять приоритет " + SOURCES[source].name}
+                        >
+                          <ChevronUp size={16} />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => movePlaybackSource(source, 1)}
+                          disabled={
+                            index === orderedPlaybackSources.length - 1 ||
+                            playbackPreferencesMutation.isPending
+                          }
+                          className="grid h-8 w-8 place-items-center rounded-lg text-slate-400 hover:bg-white/10 disabled:opacity-30"
+                          aria-label={"Понизить приоритет " + SOURCES[source].name}
+                        >
+                          <ChevronDown size={16} />
+                        </button>
                       </div>
-                      <p className="mt-1 text-xs leading-relaxed text-slate-400">
-                        {switched
-                          ? "С " +
-                            sourceName(event.fromSource) +
-                            " на " +
-                            sourceName(event.toSource!) +
-                            " · продолжено с " +
-                            formatDuration(event.positionSeconds) +
-                            ". " +
-                            event.message
-                          : event.message}
-                      </p>
-                      {event.fallbackSearchMs !== undefined && (
-                        <p className="mt-1 text-xs text-slate-500">
-                          Поиск запасного источника: {(event.fallbackSearchMs / 1000).toFixed(1)} с
-                        </p>
-                      )}
-                      {event.startupMs !== undefined && (
-                        <p className="mt-1 text-xs text-slate-500">
-                          Время до запуска: {(event.startupMs / 1000).toFixed(1)} с
-                        </p>
+                    ))}
+                  </div>
+                </SettingsDisclosure>
+                <SettingsDisclosure
+                  title="Версии треков"
+                  description="Оригиналы, ремиксы, концертные версии и контент 18+"
+                  defaultOpen={panel === "versions"}
+                >
+                  <div id="settings-versions">
+                    <MusicSourcesSettings mode="versions" />
+                  </div>
+                </SettingsDisclosure>
+              </Section>
+            </>,
+          )}
+          {group(
+            "collection",
+            <SettingsDisclosure
+              title="Перенести любимые треки"
+              description="Импорт из Яндекс Музыки, Spotify или файла выгрузки"
+              defaultOpen={panel === "collection"}
+            >
+              <ImportFavoritesSection />
+            </SettingsDisclosure>,
+          )}
+        </>
+      )}
+
+      {activeCategory.id === "connections" &&
+        group(
+          "services",
+          <>
+            <Section
+              title="Музыкальные сервисы"
+              description="Выберите сервис, чтобы войти в аккаунт или настроить его работу."
+            >
+              <div className="divide-y divide-white/[0.07]">
+                {(["yandex", "spotify", "soundcloud", "youtube", "vk"] as SourceId[]).map((id) => {
+                  const status = services.find((item) => item.id === id);
+                  const expanded = service === id;
+                  const meta = SOURCES[id];
+                  const capabilities: Record<string, string> = {
+                    yandex: "Поиск, воспроизведение, импорт избранного",
+                    spotify: "Каталог, импорт избранного, открытие в Spotify",
+                    soundcloud: "Поиск и воспроизведение",
+                    youtube: "Поиск и воспроизведение",
+                    vk: "Поиск и воспроизведение",
+                  };
+                  return (
+                    <div key={id} id={"settings-service-" + id} className="scroll-mt-5">
+                      <button
+                        type="button"
+                        aria-expanded={expanded}
+                        onClick={() => chooseService(id)}
+                        className="flex w-full items-center gap-3 rounded-lg py-4 text-left hover:bg-white/[0.025]"
+                      >
+                        <ServiceIcon id={id} size={40} badge />
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                            <span className="font-medium text-white">{meta.name}</span>
+                            <span
+                              className={cn(
+                                "text-xs",
+                                status?.connected ? "text-emerald-400" : "text-slate-400",
+                              )}
+                            >
+                              {servicesLoading
+                                ? "Проверка…"
+                                : status?.connected
+                                  ? "Доступен"
+                                  : "Требует подключения"}
+                            </span>
+                          </div>
+                          <div className="mt-1 text-xs text-slate-400">{capabilities[id]}</div>
+                        </div>
+                        <span className="text-xs text-[var(--app-accent)]">
+                          {expanded ? "Свернуть" : status?.connected ? "Управление" : "Подключить"}
+                        </span>
+                        <ChevronRight
+                          size={18}
+                          className={cn(
+                            "shrink-0 text-slate-400 transition-transform",
+                            expanded && "rotate-90",
+                          )}
+                        />
+                      </button>
+                      {expanded && (
+                        <div className="space-y-3 pb-4 pt-1">
+                          {id === "yandex" && <YandexTokenSection />}
+                          {id === "vk" && <VKWebConnection />}
+                          {(id === "spotify" || id === "soundcloud" || id === "youtube") && (
+                            <>
+                              <AccountConnectionsSection service={id} />
+                              <SettingsDisclosure
+                                title="Дополнительные параметры поиска"
+                                description="Ручная настройка ключей доступа, если поиск работает нестабильно"
+                              >
+                                {id === "spotify" && <SpotifySection />}
+                                {id === "soundcloud" && <SoundCloudSection />}
+                                {id === "youtube" && <YouTubeSection />}
+                              </SettingsDisclosure>
+                            </>
+                          )}
+                          {(id === "yandex" || id === "spotify") && (
+                            <button
+                              onClick={() => selectPanel("music", "collection")}
+                              className="flex w-full items-center justify-between rounded-xl bg-white/[0.04] p-3 text-sm text-slate-200 hover:bg-white/[0.08]"
+                            >
+                              Перенести избранное в Cryon <ChevronRight size={16} />
+                            </button>
+                          )}
+                          {VALIDATABLE_SOURCE_IDS.includes(id) && (
+                            <button
+                              type="button"
+                              disabled={validateSourceMutation.isPending}
+                              onClick={() => validateSourceMutation.mutate(id)}
+                              className="flex items-center gap-2 text-sm text-slate-400 hover:text-white disabled:opacity-50"
+                            >
+                              <RefreshCw size={15} />{" "}
+                              {validateSourceMutation.isPending
+                                ? "Проверяем…"
+                                : "Проверить работу сервиса"}
+                            </button>
+                          )}
+                        </div>
                       )}
                     </div>
                   );
                 })}
               </div>
-            )}
-          </Section>
+            </Section>
+          </>,
+        )}
 
-          <Section
-            title="Состояние источников"
-            description="Текущая готовность сервисов, из которых Cryon ищет и воспроизводит музыку."
-          >
-            <div className="flex flex-col gap-2">
-              {services.map((service) => (
-                <div
-                  key={service.id}
-                  className="flex items-center gap-3 rounded-xl bg-white/[0.05] p-3"
-                >
-                  <ServiceIcon id={service.id} size={30} badge />
-                  <div className="min-w-0 flex-1">
-                    <div className="text-sm font-medium text-white">{SOURCES[service.id].name}</div>
-                    <div
-                      className={
-                        service.error ? "truncate text-xs text-amber-300" : "text-xs text-slate-400"
-                      }
-                    >
-                      {service.error ||
-                        (service.connected ? "Готов к работе" : "Требует настройки")}
-                    </div>
-                  </div>
-                  <span
-                    className={cn(
-                      "h-2.5 w-2.5 shrink-0 rounded-full",
-                      service.connected ? "bg-emerald-400" : "bg-slate-500",
-                    )}
-                  />
-                </div>
-              ))}
-            </div>
-          </Section>
-        </div>
+      {activeCategory.id === "recommendations" && (
+        <>
+          {group("recommendations", <RecommendationSettings includeIntelligence={false} />)}
+          {group(
+            "intelligence",
+            <SettingsDisclosure
+              title="Cryon DJ и Intelligence"
+              description="Персональный музыкальный помощник и его настройки"
+              defaultOpen={panel === "intelligence"}
+            >
+              <IntelligenceSettings />
+            </SettingsDisclosure>,
+          )}
+          {group(
+            "lastfm",
+            <SettingsDisclosure
+              title="Дополнительные музыкальные рекомендации"
+              description="Подключение Last.fm (необязательно)"
+              defaultOpen={panel === "lastfm"}
+            >
+              <LastFMSection />
+            </SettingsDisclosure>,
+          )}
+        </>
       )}
 
-      {/* ── Общее ──────────────────────────────────────────────────────── */}
-      {tab === "app" && (
+      {activeCategory.id === "sound" && (
         <>
-          <div className="columns-1 gap-5 lg:columns-2">
-            <UpdateSection />
-            <Section title="Интерфейс" description="Оформление приложения.">
-              <div className="flex flex-col gap-1">
-                <div className="flex items-center justify-between rounded-xl bg-white/[0.05] p-3">
-                  <span className="text-white">Язык интерфейса</span>
-                  <span className="rounded-lg bg-white/10 px-3 py-1 text-sm text-slate-300">
-                    Русский
-                  </span>
-                </div>
-                <div className="flex items-center justify-between rounded-xl bg-white/[0.05] p-3">
-                  <span className="text-white">Тема</span>
-                  <span className="rounded-lg bg-white/10 px-3 py-1 text-sm text-slate-300">
-                    По обложке (неон)
-                  </span>
-                </div>
-              </div>
-            </Section>
-
+          {group(
+            "playback",
             <Section
-              title="Помощь и обучение"
-              description="Краткая инструкция по основным возможностям Cryon."
+              title="Воспроизведение"
+              description="Поведение плеера при проигрывании музыки."
+            >
+              <div className="flex flex-col gap-1">
+                <Toggle
+                  label="Плавный переход между треками"
+                  checked={crossfade}
+                  onChange={setCrossfade}
+                />
+                <Toggle
+                  label="Нормализация громкости"
+                  checked={normalizeVolume}
+                  onChange={setNormalizeVolume}
+                />
+                <Toggle
+                  label="Высокое качество звука"
+                  checked={highQuality}
+                  onChange={setHighQuality}
+                />
+              </div>
+            </Section>,
+          )}
+
+          {group(
+            "equalizer",
+            <Section
+              title="Эквалайзер"
+              description="Тонкая настройка звучания: 5 полос и готовые пресеты. Работает и для mpv, и для встроенного плеера."
             >
               <button
                 type="button"
-                onClick={() => window.dispatchEvent(new Event("cryon:show-onboarding"))}
+                onClick={() => setEqualizerOpen(true)}
                 className="flex w-full items-center justify-center gap-2 rounded-xl border border-white/10 bg-white/5 py-3 text-sm text-slate-200 transition-colors hover:border-[var(--app-accent)] hover:text-white"
               >
-                <CircleHelp size={17} /> Открыть обучение заново
+                <SlidersHorizontal size={17} /> Открыть эквалайзер
               </button>
-            </Section>
-
-            <ResetDataSection />
-          </div>
+            </Section>,
+          )}
         </>
       )}
+
+      {activeCategory.id === "appearance" &&
+        group(
+          "appearance",
+          <Section title="Интерфейс" description="Оформление приложения.">
+            <div className="flex flex-col gap-1">
+              <div className="flex items-center justify-between rounded-xl bg-white/[0.05] p-3">
+                <span className="text-white">Язык интерфейса</span>
+                <span className="rounded-lg bg-white/10 px-3 py-1 text-sm text-slate-300">
+                  Русский
+                </span>
+              </div>
+              <div className="flex items-center justify-between rounded-xl bg-white/[0.05] p-3">
+                <span className="text-white">Тема</span>
+                <span className="rounded-lg bg-white/10 px-3 py-1 text-sm text-slate-300">
+                  По обложке (неон)
+                </span>
+              </div>
+            </div>
+          </Section>,
+        )}
+
+      {activeCategory.id === "application" && (
+        <>
+          {group(
+            "profile",
+            <Section
+              title="Ваш профиль"
+              description="Управление аккаунтом Cryon и синхронизацией между устройствами."
+            >
+              <Link
+                to="/profile"
+                className="flex items-center gap-3 rounded-xl bg-white/[0.05] p-3 text-sm text-white hover:bg-white/[0.08]"
+              >
+                <UserRound size={20} className="text-[var(--app-accent)]" />
+                <span className="flex-1">Открыть профиль и синхронизацию</span>
+                <ChevronRight size={16} />
+              </Link>
+            </Section>,
+          )}
+          {group("general", <UpdateSection />)}
+          {group(
+            "data",
+            <SettingsDisclosure
+              title="Управление данными"
+              description="Сброс локальной библиотеки и настроек"
+              defaultOpen={panel === "data"}
+            >
+              <ResetDataSection />
+            </SettingsDisclosure>,
+          )}
+        </>
+      )}
+
+      {activeCategory.id === "diagnostics" && (
+        <>
+          {group(
+            "sources",
+            <Section
+              title="Состояние источников"
+              description="Текущая готовность сервисов, из которых Cryon ищет и воспроизводит музыку."
+            >
+              <div className="flex flex-col gap-2">
+                {services.map((service) => (
+                  <div
+                    key={service.id}
+                    className="flex items-center gap-3 rounded-xl bg-white/[0.05] p-3"
+                  >
+                    <ServiceIcon id={service.id} size={30} badge />
+                    <div className="min-w-0 flex-1">
+                      <div className="text-sm font-medium text-white">
+                        {SOURCES[service.id].name}
+                      </div>
+                      <div
+                        className={
+                          service.error
+                            ? "truncate text-xs text-amber-300"
+                            : "text-xs text-slate-400"
+                        }
+                      >
+                        {service.error ||
+                          (service.connected ? "Готов к работе" : "Требует настройки")}
+                      </div>
+                    </div>
+                    <span
+                      className={cn(
+                        "h-2.5 w-2.5 shrink-0 rounded-full",
+                        service.connected ? "bg-emerald-400" : "bg-slate-500",
+                      )}
+                    />
+                  </div>
+                ))}
+              </div>
+            </Section>,
+          )}
+          {group(
+            "playback",
+            <Section
+              title="Переключения и ошибки"
+              description="Последние события воспроизведения на этом устройстве."
+            >
+              {playbackDiagnostics.length === 0 ? (
+                <p className="rounded-xl bg-white/[0.05] p-3 text-sm text-slate-400">
+                  За последнее время проблем с воспроизведением не было.
+                </p>
+              ) : (
+                <div className="flex flex-col gap-2">
+                  <div className="flex items-center justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={exportPlaybackDiagnostics}
+                      className="inline-flex items-center gap-2 rounded-lg px-3 py-2 text-xs text-slate-300 transition-colors hover:bg-white/10 hover:text-white"
+                    >
+                      <Download size={16} /> Сохранить отчёт
+                    </button>
+                    <button
+                      type="button"
+                      onClick={clearPlaybackDiagnostics}
+                      className="grid h-8 w-8 place-items-center rounded-lg text-slate-400 transition-colors hover:bg-white/10 hover:text-white"
+                      title="Очистить историю"
+                      aria-label="Очистить историю диагностики"
+                    >
+                      <Trash2 size={16} />
+                    </button>
+                  </div>
+                  {playbackDiagnostics.map((event) => {
+                    const switched = event.kind === "fallback" && event.toSource;
+                    return (
+                      <div key={event.id} className="rounded-xl bg-white/[0.05] p-3">
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="min-w-0">
+                            <div
+                              className={
+                                switched || event.kind === "started"
+                                  ? "text-sm font-medium text-emerald-300"
+                                  : "text-sm font-medium text-amber-300"
+                              }
+                            >
+                              {event.kind === "started"
+                                ? "Воспроизведение началось"
+                                : switched
+                                  ? "Источник переключён"
+                                  : "Воспроизведение остановлено"}
+                            </div>
+                            <div className="truncate text-sm text-white">
+                              {event.artist} — {event.title}
+                            </div>
+                          </div>
+                          <span className="shrink-0 text-[11px] text-slate-500">
+                            {relativeTime(event.createdAt)}
+                          </span>
+                        </div>
+                        <p className="mt-1 text-xs leading-relaxed text-slate-400">
+                          {switched
+                            ? "С " +
+                              sourceName(event.fromSource) +
+                              " на " +
+                              sourceName(event.toSource!) +
+                              " · продолжено с " +
+                              formatDuration(event.positionSeconds) +
+                              ". " +
+                              event.message
+                            : event.message}
+                        </p>
+                        {event.fallbackSearchMs !== undefined && (
+                          <p className="mt-1 text-xs text-slate-500">
+                            Поиск запасного источника: {(event.fallbackSearchMs / 1000).toFixed(1)}{" "}
+                            с
+                          </p>
+                        )}
+                        {event.startupMs !== undefined && (
+                          <p className="mt-1 text-xs text-slate-500">
+                            Время до запуска: {(event.startupMs / 1000).toFixed(1)} с
+                          </p>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </Section>,
+          )}
+          {group(
+            "discovery",
+            <SettingsDisclosure
+              title="Подробная диагностика поиска"
+              description="Технический отчёт о работе музыкальных источников"
+            >
+              <MusicDiscoveryDiagnostics />
+            </SettingsDisclosure>,
+          )}
+        </>
+      )}
+
+      {activeCategory.id === "about" &&
+        group(
+          "about",
+          <Section
+            title="Помощь и обучение"
+            description="Краткая инструкция по основным возможностям Cryon."
+          >
+            <button
+              type="button"
+              onClick={() => window.dispatchEvent(new Event("cryon:show-onboarding"))}
+              className="flex w-full items-center justify-center gap-2 rounded-xl border border-white/10 bg-white/5 py-3 text-sm text-slate-200 transition-colors hover:border-[var(--app-accent)] hover:text-white"
+            >
+              <CircleHelp size={17} /> Открыть обучение заново
+            </button>
+          </Section>,
+        )}
     </div>
   );
 }

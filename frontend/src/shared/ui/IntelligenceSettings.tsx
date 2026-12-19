@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { SettingsDisclosure, Toggle } from "../../pages/settings/SettingsControls";
 import { getDJStatus, saveDJConfig, rebuildDJProfile, type DJStatus } from "../api/intelligence";
 import {
   getDJSources,
@@ -79,85 +80,88 @@ export function IntelligenceSettings() {
     <section className="mb-5 rounded-2xl border border-white/10 bg-white/[.025] p-5">
       <h2 className="text-lg font-semibold text-white">Cryon DJ</h2>
       <p className="mt-2 text-sm text-slate-400">
-        Cryon DJ координирует поиск и ранжирует музыку локально. Модель необязательна: она помогает
-        выбрать стратегию. Без ключа DJ использует профиль и музыкальные связи. При выключенном DJ
-        работает обычное радио.
+        Музыкальный помощник составляет радио с учётом ваших вкусов. Он может работать без внешней
+        AI-модели.
       </p>
-      <label className="mt-4 flex gap-2 text-sm text-white">
-        <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
-        Включить Cryon DJ
-      </label>
-      <div className="mt-4 grid gap-3 text-sm text-slate-300">
-        <label>
-          Провайдер
-          <select
-            className={field}
-            value={provider}
-            onChange={(e) => {
-              setProvider(e.target.value);
-              setKey("");
-            }}
-          >
-            <option value="openai">OpenAI</option>
-            <option value="deepseek">DeepSeek</option>
-            <option value="anthropic">Claude / Anthropic</option>
-            <option value="compatible">Совместимый API</option>
-          </select>
-        </label>
-        <label>
-          Модель
-          <input
-            className={field}
-            value={model}
-            onChange={(e) => setModel(e.target.value)}
-            placeholder="Идентификатор модели у провайдера"
-          />
-        </label>
-        <label>
-          API endpoint
-          <input
-            className={field}
-            value={baseUrl}
-            onChange={(e) => {
-              setBaseUrl(e.target.value);
-              setKey("");
-            }}
-            placeholder="По умолчанию — адрес провайдера"
-          />
-        </label>
-        <label>
-          API-ключ
-          <input
-            type="password"
-            autoComplete="off"
-            className={field}
-            value={key}
-            onChange={(e) => setKey(e.target.value)}
-            placeholder={status?.configured ? "Ключ сохранён (скрыт)" : "Введите свой API-ключ"}
-          />
-        </label>
-        <label>
-          Лимит запросов стратегии к модели в сутки
-          <input
-            type="number"
-            min={1}
-            max={500}
-            className={field}
-            value={budget}
-            onChange={(e) => setBudget(Number(e.target.value))}
-          />
-        </label>
-      </div>
-      <p className="mt-2 text-sm text-slate-300" role="status">
-        {status?.configured
-          ? "Ключ сохранён на устройстве. Его значение скрыто; пустое поле оставляет сохранённый ключ для прежнего провайдера и endpoint."
-          : "Ключ не сохранён. Cryon DJ может работать без модели."}
-      </p>
-      <p className="mt-3 text-xs text-slate-400">
-        Ключ хранится на устройстве. Выбранному провайдеру передаются названия музыки, краткий
-        профиль и реакции; запросы могут оплачиваться с вашего API-баланса. При смене провайдера или
-        endpoint введите ключ заново.
-      </p>
+      <Toggle label="Включить Cryon DJ" checked={enabled} onChange={setEnabled} />
+      <SettingsDisclosure
+        title="Внешняя AI-модель"
+        description={
+          status?.configured ? "Модель подключена" : "Необязательно · DJ работает самостоятельно"
+        }
+      >
+        <div className="mt-4 grid gap-3 text-sm text-slate-300">
+          <label>
+            AI-сервис
+            <select
+              className={field}
+              value={provider}
+              onChange={(e) => {
+                setProvider(e.target.value);
+                setKey("");
+              }}
+            >
+              <option value="openai">OpenAI</option>
+              <option value="deepseek">DeepSeek</option>
+              <option value="anthropic">Claude / Anthropic</option>
+              <option value="compatible">Совместимый API</option>
+            </select>
+          </label>
+          <label>
+            Модель
+            <input
+              className={field}
+              value={model}
+              onChange={(e) => setModel(e.target.value)}
+              placeholder="Идентификатор модели у провайдера"
+            />
+          </label>
+          <label>
+            Адрес API (необязательно)
+            <input
+              className={field}
+              value={baseUrl}
+              onChange={(e) => {
+                setBaseUrl(e.target.value);
+                setKey("");
+              }}
+              placeholder="По умолчанию — адрес провайдера"
+            />
+          </label>
+          <label>
+            API-ключ
+            <input
+              type="password"
+              autoComplete="off"
+              className={field}
+              value={key}
+              onChange={(e) => setKey(e.target.value)}
+              placeholder={status?.configured ? "Ключ сохранён (скрыт)" : "Введите свой API-ключ"}
+            />
+          </label>
+          <label>
+            Максимальное число запросов в сутки
+            <input
+              type="number"
+              min={1}
+              max={500}
+              className={field}
+              value={budget}
+              onChange={(e) => setBudget(Number(e.target.value))}
+            />
+          </label>
+        </div>
+        <p className="mt-2 text-sm text-slate-300" role="status">
+          {status?.configured
+            ? "Ключ сохранён на устройстве. Его значение скрыто; пустое поле оставляет сохранённый ключ для прежнего провайдера и endpoint."
+            : "Ключ не сохранён. Cryon DJ может работать без модели."}
+        </p>
+        <p className="mt-3 text-xs text-slate-400">
+          Ключ хранится на устройстве. Выбранному провайдеру передаются названия музыки, краткий
+          профиль и реакции; запросы могут оплачиваться с вашего API-баланса. При смене провайдера
+          или endpoint введите ключ заново.
+        </p>
+      </SettingsDisclosure>
       <button
         disabled={busy}
         onClick={() => void save()}

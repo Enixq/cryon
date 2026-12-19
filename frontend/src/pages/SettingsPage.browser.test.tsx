@@ -6,20 +6,59 @@ import { SettingsPage } from "./SettingsPage";
 
 afterEach(cleanup);
 
-it("opens settings and its tabs without a native bridge", async () => {
-  expect(Reflect.get(window, "go")).toBeUndefined();
+function renderSettings(path = "/settings") {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={queryClient}>
-      <MemoryRouter>
+      <MemoryRouter initialEntries={[path]}>
         <SettingsPage />
       </MemoryRouter>
     </QueryClientProvider>,
   );
+  return queryClient;
+}
+
+it("opens real settings directly from category cards", async () => {
+  expect(Reflect.get(window, "go")).toBeUndefined();
+  const client = renderSettings();
   expect(await screen.findByRole("heading", { name: "Настройки" })).toBeTruthy();
-  for (const name of ["Источники музыки", "Звук и воспроизведение", "Рекомендации и Intelligence", "Приложение", "Библиотека"]) {
-    fireEvent.click(screen.getByRole("tab", { name }));
-    expect(screen.getByRole("tab", { name }).getAttribute("aria-selected")).toBe("true");
-  }
-  queryClient.clear();
+  fireEvent.click(screen.getByRole("button", { name: /^Звук/ }));
+  expect(screen.getByRole("switch", { name: "Плавный переход между треками" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Открыть эквалайзер" })).toBeTruthy();
+  fireEvent.change(screen.getByLabelText("Раздел"), { target: { value: "music" } });
+  expect(screen.getByRole("button", { name: "Добавить папку" })).toBeTruthy();
+  expect(screen.getByRole("heading", { name: "Где искать и слушать музыку" })).toBeTruthy();
+  expect(screen.queryByRole("heading", { name: "Музыкальные сервисы" })).toBeNull();
+  client.clear();
+});
+
+it("opens only the requested service and keeps the others collapsed", async () => {
+  const client = renderSettings("/settings?section=sources");
+  expect(await screen.findByRole("heading", { name: "Подключения" })).toBeTruthy();
+  const yandex = screen.getByRole("button", { name: /^Яндекс Музыка/ });
+  const spotify = screen.getByRole("button", { name: /^Spotify/ });
+  expect(yandex.getAttribute("aria-expanded")).toBe("false");
+  fireEvent.click(yandex);
+  expect(screen.getByRole("button", { name: "Войти в Яндекс Музыку" })).toBeTruthy();
+  expect(spotify.getAttribute("aria-expanded")).toBe("false");
+  fireEvent.click(spotify);
+  expect(yandex.getAttribute("aria-expanded")).toBe("false");
+  expect(screen.queryByRole("button", { name: "Войти в Яндекс Музыку" })).toBeNull();
+  expect(spotify.getAttribute("aria-expanded")).toBe("true");
+  client.clear();
+});
+
+it("finds individual services from settings search", () => {
+  const client = renderSettings();
+  fireEvent.change(screen.getByRole("textbox", { name: "Поиск по настройкам" }), {
+    target: { value: "Spotify" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: /^Spotify/ }));
+  expect(screen.getByRole("button", { name: /^Spotify/ }).getAttribute("aria-expanded")).toBe(
+    "true",
+  );
+  expect(screen.getByRole("button", { name: /^Яндекс Музыка/ }).getAttribute("aria-expanded")).toBe(
+    "false",
+  );
+  client.clear();
 });
