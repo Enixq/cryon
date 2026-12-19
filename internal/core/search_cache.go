@@ -33,13 +33,13 @@ func (a *App) cachedSourceSearch(ctx context.Context, svc domain.MusicService, q
 	}
 	tracks, err := svc.Search(ctx, query)
 	if len(tracks) == 0 {
-		if raw, ok := store.PeekCache(context.WithoutCancel(ctx), a.store, key); ok {
+		if raw, ok := store.PeekCache(ctx, a.store, key); ok {
 			var cached []domain.Track
 			if json.Unmarshal([]byte(raw), &cached) == nil && len(cached) > 0 {
 				for i := range cached {
 					cached[i].FromCache = true
 				}
-				return cached, nil
+				return cached, err
 			}
 		}
 	}

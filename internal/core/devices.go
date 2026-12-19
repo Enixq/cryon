@@ -172,10 +172,10 @@ type discoveredDevice struct {
 // one another without typing an IP address. It is deliberately a tiny UDP
 // responder; all actual data and control still use the authenticated-by-LAN
 // HTTP API on port 8899.
-func startDeviceDiscoveryResponder() {
+func startDeviceDiscoveryResponder() *net.UDPConn {
 	conn, err := net.ListenUDP("udp4", &net.UDPAddr{Port: deviceDiscoveryPort})
 	if err != nil {
-		return
+		return nil
 	}
 	go func() {
 		defer conn.Close()
@@ -205,6 +205,7 @@ func startDeviceDiscoveryResponder() {
 			_, _ = conn.WriteToUDP(payload, addr)
 		}
 	}()
+	return conn
 }
 
 func localIPv4For(peer net.IP) string {

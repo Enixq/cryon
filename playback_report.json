@@ -1,0 +1,51 @@
+{
+  "exportedAt": "2026-11-19T22:39:04.311Z",
+  "events": [
+    {
+      "kind": "failed",
+      "title": "Я боюсь",
+      "artist": "Хаски",
+      "fromSource": "youtube",
+      "positionSeconds": 0,
+      "createdAt": "2026-11-19T22:38:44.629Z",
+      "fallbackSearchMs": 982
+    },
+    {
+      "kind": "started",
+      "title": "Пела и пела",
+      "artist": "Jahmal TGK",
+      "fromSource": "soundcloud",
+      "positionSeconds": 0,
+      "createdAt": "2026-11-19T22:38:16.633Z",
+      "startupMs": 2544
+    },
+    {
+      "kind": "fallback",
+      "title": "Пела и пела",
+      "artist": "Jahmal TGK",
+      "fromSource": "soundcloud",
+      "toSource": "soundcloud",
+      "positionSeconds": 0,
+      "createdAt": "2026-11-19T22:38:16.630Z",
+      "fallbackSearchMs": 1064
+    },
+    {
+      "kind": "failed",
+      "title": "Дверь в себя (2023)",
+      "artist": "Jahmal TGK",
+      "fromSource": "youtube",
+      "positionSeconds": 0,
+      "createdAt": "2026-11-19T22:37:10.047Z",
+      "fallbackSearchMs": 691
+    },
+    {
+      "kind": "failed",
+      "title": "Я боюсь",
+      "artist": "Хаски",
+      "fromSource": "youtube",
+      "positionSeconds": 0,
+      "createdAt": "2026-11-19T22:36:50.218Z",
+      "fallbackSearchMs": 4374
+    }
+  ]
+}

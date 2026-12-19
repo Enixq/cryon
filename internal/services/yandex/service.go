@@ -314,12 +314,15 @@ func extractNodeText(n *html.Node) string {
 
 // yaTrack — трек из ответа Yandex Music API (нужные поля).
 type yaTrack struct {
-	ID         json.Number `json:"id"`
-	Title      string      `json:"title"`
-	DurationMs int         `json:"durationMs"`
-	CoverURI   string      `json:"coverUri"`
-	Available  bool        `json:"available"`
-	Artists    []struct {
+	Version        string      `json:"version"`
+	ContentWarning string      `json:"contentWarning"`
+	ISRC           string      `json:"isrc"`
+	ID             json.Number `json:"id"`
+	Title          string      `json:"title"`
+	DurationMs     int         `json:"durationMs"`
+	CoverURI       string      `json:"coverUri"`
+	Available      bool        `json:"available"`
+	Artists        []struct {
 		Name string `json:"name"`
 	} `json:"artists"`
 	Albums []yaTrackAlbum `json:"albums"`
@@ -333,6 +336,16 @@ type yaTrackAlbum struct {
 }
 
 func (t yaTrack) toDomain() domain.Track {
+	v := domain.VersionInfo{Kind: domain.VersionUnknown, ContentRating: domain.ContentUnknown, Source: domain.ServiceYandex}
+	if strings.EqualFold(t.ContentWarning, "explicit") {
+		v.ContentRating = domain.ContentExplicit
+		v.Confidence = 1
+		v.Evidence = "provider_content_rating"
+	}
+	title := t.Title
+	if strings.TrimSpace(t.Version) != "" {
+		title += " (" + strings.TrimSpace(t.Version) + ")"
+	}
 	artists := make([]string, 0, len(t.Artists))
 	for _, a := range t.Artists {
 		if a.Name != "" {
@@ -360,7 +373,9 @@ func (t yaTrack) toDomain() domain.Track {
 	return domain.Track{
 		ID:           rawID,
 		Service:      domain.ServiceYandex,
-		Title:        t.Title,
+		Title:        title,
+		VersionInfo:  v,
+		ISRC:         t.ISRC,
 		Artists:      artists,
 		Album:        album,
 		ReleaseDate:  releaseDate,

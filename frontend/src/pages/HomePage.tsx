@@ -1,9 +1,12 @@
+import { IntelligencePanel } from "../shared/ui/IntelligencePanel";
 import { useMemo } from "react";
+import { Compass, Sparkles } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { listFavorites, listHistory, listPlaylists } from "../shared/api/client";
 import { CollectionCard } from "../shared/ui/CollectionCard";
 import { PageHeader } from "../shared/ui/PageHeader";
+import { ListeningNavigation } from "../shared/ui/ListeningNavigation";
 import { genres } from "../shared/data/genres";
 import type { AccentColor } from "../shared/types";
 
@@ -22,6 +25,7 @@ export function HomePage() {
     return [...unique.values()].slice(0, 8);
   }, [favorites, history]);
   const mixes: [string, string, string, AccentColor][] = [
+    ["cryon-ai", "Cryon DJ", "Поиск новых направлений и выбор вашего AI DJ", "violet"],
     ["m1", "Мой микс", "Любимое и близкое к вашему вкусу", "violet"],
     ["m2", "Радар новинок", "Релизы ваших и похожих артистов за 7 дней", "emerald"],
     ["for-you", "Специально для вас", "Новые песни по вашим предпочтениям", "cyan"],
@@ -32,6 +36,24 @@ export function HomePage() {
   return (
     <div className="flex min-w-0 flex-col gap-7 py-2 sm:gap-9">
       <PageHeader title="Ваша музыка" subtitle="Подборки, открытия и любимые исполнители" />
+      <ListeningNavigation />
+      <button type="button" onClick={() => navigate("/intelligence")}
+        className="flex items-center justify-between rounded-2xl border border-violet-400/30 bg-gradient-to-r from-violet-500/20 to-fuchsia-500/10 p-5 text-left transition hover:border-violet-300">
+        <div><p className="text-xs font-semibold uppercase tracking-[.2em] text-violet-300">Cryon Intelligence</p><h2 className="mt-1 text-xl font-semibold text-white">Удиви меня</h2><p className="mt-1 text-sm text-slate-400">Три режима персональных музыкальных открытий</p></div><Sparkles className="text-violet-300" size={28} />
+      </button>
+      <IntelligencePanel compact />
+      <button
+        type="button"
+        onClick={() => navigate(`/universe${artists[0] ? `?artist=${encodeURIComponent(artists[0].name)}` : ""}`)}
+        className="flex items-center justify-between rounded-2xl border border-cyan-400/20 bg-cyan-500/[.06] p-5 text-left transition hover:border-cyan-300/50"
+      >
+        <div>
+          <p className="text-xs font-semibold uppercase tracking-[.2em] text-cyan-300">Музыкальные открытия</p>
+          <h2 className="mt-1 text-xl font-semibold text-white">Cryon Universe</h2>
+          <p className="mt-1 text-sm text-slate-400">Исследуйте связи исполнителей и продолжайте маршрут от любимой музыки.</p>
+        </div>
+        <Compass className="text-cyan-300" size={28} />
+      </button>
       <section>
         <h2 className="mb-3 text-lg font-semibold text-white">Для вас</h2>
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-[repeat(auto-fill,minmax(145px,1fr))]">

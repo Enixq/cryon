@@ -13,17 +13,39 @@ import (
 
 // CatalogTrack is metadata, never Deezer's 30-second preview.
 type CatalogTrack struct {
-	ID          int64  `json:"id"`
-	Title       string `json:"title"`
-	Duration    int    `json:"duration"`
-	ReleaseDate string `json:"release_date"`
-	Artist      struct {
+	ID             int64  `json:"id"`
+	Title          string `json:"title"`
+	Duration       int    `json:"duration"`
+	ReleaseDate    string `json:"release_date"`
+	ISRC           string `json:"isrc"`
+	ExplicitLyrics *bool  `json:"explicit_lyrics"`
+	Artist         struct {
 		Name string `json:"name"`
 	} `json:"artist"`
 	Album struct {
 		Title string `json:"title"`
 		Cover string `json:"cover_medium"`
 	} `json:"album"`
+}
+
+func (c *Client) TopCatalogTracks(ctx context.Context, artist string, limit int) ([]CatalogTrack, error) {
+	id, ok, err := c.searchArtistID(ctx, artist)
+	if err != nil || !ok {
+		return nil, err
+	}
+	return c.catalogTracks(ctx, fmt.Sprintf("/artist/%d/top", id), limit)
+}
+
+func (t CatalogTrack) Metadata() domain.Track {
+	v := domain.VersionInfo{Kind: domain.VersionUnknown, ContentRating: domain.ContentUnknown, Source: "deezer"}
+	// false means the provider reports no explicit lyrics. It does not prove
+	// that this is an edited Clean version of another recording.
+	if t.ExplicitLyrics != nil && *t.ExplicitLyrics {
+		v.ContentRating = domain.ContentExplicit
+		v.Confidence = 1
+		v.Evidence = "provider_content_rating"
+	}
+	return domain.Track{ID: strconv.FormatInt(t.ID, 10), Service: "deezer", Title: t.Title, Artists: []string{t.Artist.Name}, Album: t.Album.Title, ArtworkURL: t.Album.Cover, DurationMs: t.Duration * 1000, ISRC: t.ISRC, ReleaseDate: t.ReleaseDate, VersionInfo: v, PlayableKind: domain.PlayableExternal}
 }
 
 func (c *Client) CatalogChart(ctx context.Context, limit int) ([]CatalogTrack, error) {

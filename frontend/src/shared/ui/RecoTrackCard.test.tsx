@@ -11,10 +11,12 @@ import type { Track } from "../types";
 // поведение (нижний регистр, «артист|название») обязано совпадать с Go, поэтому
 // повторяем её в моке, а не подменяем заглушкой.
 const api = vi.hoisted(() => ({
+  isWailsRuntime: () => false,
   recoFeedbackKey: (artist: string, title: string) =>
     `${artist.trim()}|${title.trim()}`.toLowerCase(),
   recoFeedbackState: vi.fn(),
   setRecoFeedback: vi.fn(),
+ rateRecommendation: vi.fn(),
   // «Нравится» на карточке кладёт трек в избранное, снятие лайка — убирает
   // (см. useRecoFeedback). Без этих экспортов в моке путь лайка падал с
   // «No addFavorite export is defined on the mock».
@@ -71,16 +73,16 @@ describe("RecoTrackCard + useRecoFeedback", () => {
   });
 
   it("отправляет оценку «нравится» и подсвечивает кнопку", async () => {
-    api.setRecoFeedback.mockResolvedValue({ "aurora|nightfall": 1 });
+    api.rateRecommendation.mockResolvedValue({ "aurora|nightfall": 1 });
     renderCard();
 
     fireEvent.click(screen.getByRole("button", { name: "Нравится — больше такого" }));
 
     await waitFor(() =>
-      expect(api.setRecoFeedback).toHaveBeenCalledWith("Aurora", "Nightfall", 1),
+      expect(api.rateRecommendation).toHaveBeenCalledWith(track,1),
     );
     // Лайк одновременно сохраняет трек в избранное («Мне нравится»).
-    expect(api.addFavorite).toHaveBeenCalledWith(track);
+    expect(api.addFavorite).not.toHaveBeenCalled();
     // Кнопка становится нажатой, а подпись — про снятие оценки.
     expect(await screen.findByRole("button", { name: "Убрать «нравится»" })).toHaveAttribute(
       "aria-pressed",
@@ -90,14 +92,14 @@ describe("RecoTrackCard + useRecoFeedback", () => {
 
   it("повторный клик по той же кнопке снимает оценку", async () => {
     api.recoFeedbackState.mockResolvedValue({ "aurora|nightfall": -1 });
-    api.setRecoFeedback.mockResolvedValue({});
+    api.rateRecommendation.mockResolvedValue({});
     renderCard();
 
     const off = await screen.findByRole("button", { name: "Убрать «не нравится»" });
     fireEvent.click(off);
 
     await waitFor(() =>
-      expect(api.setRecoFeedback).toHaveBeenCalledWith("Aurora", "Nightfall", 0),
+      expect(api.rateRecommendation).toHaveBeenCalledWith(track,0),
     );
   });
 
@@ -114,5 +116,13 @@ describe("RecoTrackCard + useRecoFeedback", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Воспроизвести Aurora — Nightfall" }));
     expect(onPlay).toHaveBeenCalledWith(track);
+  });
+
+  it("перечёркивает и отключает треки запрещённого исполнителя", async () => {
+    api.recoFeedbackState.mockResolvedValue({"aurora|*": -1});
+    renderCard();
+    await waitFor(() => expect(screen.getByRole("button",{name:"Воспроизвести Aurora — Nightfall"})).toBeDisabled());
+    expect(screen.getByText("Nightfall")).toHaveClass("line-through");
+    expect(screen.getByRole("button",{name:"Разрешить исполнителя"})).toBeEnabled();
   });
 });

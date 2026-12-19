@@ -1,3 +1,5 @@
+import { getDJCollection, getDJCollectionView, djPollingOptions } from "../shared/api/intelligence";
+import { IntelligencePanel } from "../shared/ui/IntelligencePanel";
 import { useEffect, useMemo } from "react";
 import { Play, RefreshCw, Sparkles } from "lucide-react";
 import { useParams } from "react-router-dom";
@@ -22,6 +24,11 @@ import {
 import { tracks as mockTracks } from "../mocks/data";
 import { catalogCollection } from "../shared/api/collections";
 import type { Track } from "../shared/types";
+import {
+  recommendationDiagnostic,
+  recommendationEmptyReason,
+} from "../shared/api/recommendationDiagnostics";
+import { hasApiV1Runtime } from "../shared/api/v1";
 
 /** Данные для веб-режима (без Wails-биндингов). */
 function mockForKind(kind: string) {
@@ -63,6 +70,13 @@ const newReleasesMeta: CollectionMeta = {
 };
 
 const collectionMeta: Record<string, CollectionMeta> = {
+  "cryon-ai": {
+    title: "Cryon DJ",
+    subtitle: "Персональная музыка по вашему вкусу и музыкальным связям",
+    emptyHint:
+      "Нажмите «Подобрать музыку». Результат появится автоматически после поиска и оценки кандидатов.",
+    rateable: true,
+  },
   "for-you": {
     title: "Специально для вас",
     subtitle: "Новые песни по вашим предпочтениям",
@@ -102,7 +116,7 @@ const collectionMeta: Record<string, CollectionMeta> = {
     title: "Снято с повторов",
     subtitle: "Открытия недели: артисты, которых вы ещё не слушали",
     emptyHint:
-      "Подборка обновляется раз в неделю по похожим артистам. Нужен ключ Last.fm в настройках и немного истории прослушиваний.",
+      "Ищем новых исполнителей по вашей любимой музыке через доступные каталоги. Проверьте подключение источников или повторите поиск.",
     rateable: true,
   },
 };
@@ -143,11 +157,20 @@ export function CollectionPage() {
 
   const queryKey = useMemo(() => ["collection", kind], [kind]);
 
-  const { data, isLoading, isFetching, error, refetch } = useQuery({
+  const {
+    data: legacyData,
+    isLoading: legacyLoading,
+    isFetching: legacyFetching,
+    error: legacyError,
+    refetch: legacyRefetch,
+  } = useQuery({
+    enabled: kind !== "cryon-ai",
     queryKey,
     queryFn: async () => {
       if (!kind) return [];
       switch (kind) {
+        case "cryon-ai":
+          return getDJCollection();
         case "for-you":
           return listRecommendations(40);
         case "recent":
@@ -174,12 +197,44 @@ export function CollectionPage() {
     // placeholderData запрос сразу считается успешным (isLoading никогда не
     // становится true), и вместо скелетона пользователь видел 20 демо-треков
     // с чужими обложками, по которым Play молчит.
-    placeholderData: isWailsRuntime() ? undefined : () => (kind ? mockForKind(kind) : []),
+    placeholderData:
+      isWailsRuntime() || hasApiV1Runtime() ? undefined : () => (kind ? mockForKind(kind) : []),
     // Кэш 5 минут — не дёргаем бэкенд при каждом заходе.
-    staleTime: 5 * 60 * 1000,
+    staleTime: kind === "cryon-ai" ? 0 : 5 * 60 * 1000,
+    refetchInterval: kind === "cryon-ai" ? 5000 : false,
     // Не фэйлим страницу при ошибке — показываем ошибку с кнопкой «Обновить».
     retry: false,
   });
+
+  const djView = useQuery({
+    ...djPollingOptions,
+    queryKey: ["djCollection"],
+    queryFn: ({ signal }) => getDJCollectionView(signal),
+    enabled: kind === "cryon-ai",
+    refetchInterval: 2000,
+    retry: false,
+  });
+  const data = kind === "cryon-ai" ? djView.data?.tracks : legacyData;
+  const diagnosticKind = (
+    {
+      "for-you": "personal",
+      m1: "daily",
+      m2: "radar",
+      "new-releases": "radar",
+      m4: "weekly",
+    } as Record<string, string>
+  )[kind ?? ""];
+  const diagnostic = useQuery({
+    queryKey: ["recommendationDiagnostic", diagnosticKind, legacyData],
+    queryFn: () => recommendationDiagnostic(diagnosticKind),
+    enabled:
+      Boolean(diagnosticKind) && !legacyFetching && hasApiV1Runtime(),
+    retry: false,
+  });
+  const isLoading = kind === "cryon-ai" ? djView.isLoading : legacyLoading;
+  const isFetching = kind === "cryon-ai" ? djView.isFetching : legacyFetching;
+  const error = kind === "cryon-ai" ? djView.error : legacyError;
+  const refetch = kind === "cryon-ai" ? djView.refetch : legacyRefetch;
 
   const meta = (kind && collectionMeta[kind]) || {
     title: "Коллекция",
@@ -192,16 +247,11 @@ export function CollectionPage() {
   const feedback = useRecoFeedback();
   const rateScore = feedback.scoreFor;
   const rateable = Boolean(meta.rateable);
-  const items = useMemo(() => {
-    const all = data ?? [];
-    // Дизлайкнутый трек исчезает из подборки сразу, не дожидаясь пересборки.
-    return rateable || kind === "m2" || kind === "new-releases"
-      ? all.filter((t) => rateScore(t) >= 0)
-      : all;
-  }, [data, kind, rateable, rateScore]);
+  const items = data ?? [];
+  const playableItems = items.filter((t) => rateScore(t) >= 0);
 
   const handlePlay = (track: Track) => {
-    playTrack(track, items);
+    if (rateScore(track) >= 0) playTrack(track, playableItems);
   };
 
   // Нет kind — подборка не выбрана.
@@ -232,8 +282,8 @@ export function CollectionPage() {
         </div>
         <div className="flex items-center gap-2">
           <button
-            onClick={() => items.length > 0 && playTrack(items[0], items)}
-            disabled={items.length === 0}
+            onClick={() => playableItems.length > 0 && playTrack(playableItems[0], playableItems)}
+            disabled={playableItems.length === 0}
             className="flex items-center gap-2 rounded-full bg-[#a855f7] px-6 py-3 font-semibold text-white shadow-lg shadow-[#a855f7]/40 transition-transform hover:scale-105 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:scale-100"
           >
             <Play size={20} fill="currentColor" />
@@ -251,6 +301,7 @@ export function CollectionPage() {
         </div>
       </div>
 
+      {kind === "cryon-ai" && <IntelligencePanel />}
       {isLoading ? (
         <CollectionSkeleton />
       ) : error ? (
@@ -259,7 +310,7 @@ export function CollectionPage() {
           action={{ label: "Попробовать снова", onClick: () => void refetch() }}
         />
       ) : items.length === 0 ? (
-        <EmptyState hint={meta.emptyHint} />
+        <EmptyState hint={recommendationEmptyReason(diagnostic.data) ?? meta.emptyHint} />
       ) : (
         <div className="flex flex-col">
           {items.map((track, i) => (

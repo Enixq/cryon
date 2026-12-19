@@ -6,25 +6,32 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/google/uuid"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"Cryon2/internal/domain"
+	"Cryon2/internal/identity"
 	"Cryon2/internal/logging"
+	"Cryon2/internal/secrets"
 	"Cryon2/internal/store"
 )
 
 // Store — реализация store.Store на SQLite.
 // На desktop используется pure Go-драйвер, на Android — нативный SQLite.
 type Store struct {
-	dbPath string
-	db     *sql.DB
+	dbPath         string
+	db             *sql.DB
+	commandMu      sync.Mutex
+	listeningMu    sync.Mutex
+	activeCommands map[string]bool
 }
 
 var _ store.Store = (*Store)(nil)
 
-const coreSchemaVersion = 3
+const coreSchemaVersion = 11
 
 // New подготавливает путь к БД в каталоге данных приложения.
 func New(appName string) (*Store, error) {
@@ -36,6 +43,8 @@ func New(appName string) (*Store, error) {
 		dbPath: filepath.Join(dir, "cryon.db"),
 	}, nil
 }
+
+func OpenPath(path string) *Store { return &Store{dbPath: path} }
 
 func (s *Store) Init(ctx context.Context) error {
 	if s.db != nil {
@@ -50,6 +59,26 @@ func (s *Store) Init(ctx context.Context) error {
 
 	s.db = db
 	if err := s.migrate(ctx); err != nil {
+		_ = db.Close()
+		s.db = nil
+		return err
+	}
+	if err := s.migrateCloudSecrets(ctx); err != nil {
+		_ = db.Close()
+		s.db = nil
+		return err
+	}
+	if err := s.initConnectCommands(ctx); err != nil {
+		_ = db.Close()
+		s.db = nil
+		return err
+	}
+	if err := s.initExtendedCloud(ctx); err != nil {
+		_ = db.Close()
+		s.db = nil
+		return err
+	}
+	if err := s.recoverListening(ctx); err != nil {
 		_ = db.Close()
 		s.db = nil
 		return err
@@ -168,6 +197,22 @@ func (s *Store) migrate(ctx context.Context) error {
 			value TEXT NOT NULL,
 			expires_at INTEGER NOT NULL
 		);`,
+		`CREATE TABLE IF NOT EXISTS recommendation_impressions (
+			request_id TEXT NOT NULL, position INTEGER NOT NULL,
+			recording_id TEXT NOT NULL, source_id TEXT NOT NULL,
+			scenario TEXT NOT NULL, engine_version TEXT NOT NULL, served_at INTEGER NOT NULL,
+			PRIMARY KEY(request_id, position)
+		);`,
+		`CREATE INDEX IF NOT EXISTS idx_recommendation_impressions_served ON recommendation_impressions(served_at);`,
+		`CREATE TABLE IF NOT EXISTS recommendation_interactions (
+			event_id TEXT PRIMARY KEY, request_id TEXT NOT NULL, position INTEGER NOT NULL,
+			recording_id TEXT NOT NULL, source_id TEXT NOT NULL, scenario TEXT NOT NULL,
+			engine_version TEXT NOT NULL, origin TEXT NOT NULL, status TEXT NOT NULL,
+			session_id TEXT NOT NULL, playback_id TEXT NOT NULL, reason TEXT NOT NULL,
+			at_ms INTEGER NOT NULL
+		);`,
+		`CREATE INDEX IF NOT EXISTS idx_recommendation_interactions_request ON recommendation_interactions(request_id, status, position);`,
+		`CREATE INDEX IF NOT EXISTS idx_recommendation_interactions_at ON recommendation_interactions(at_ms);`,
 
 		// Оповещения (колокольчик). read=0/1, created_at — unix ms.
 		`CREATE TABLE IF NOT EXISTS notifications (
@@ -209,6 +254,13 @@ func (s *Store) migrate(ctx context.Context) error {
 			started_at INTEGER,
 			finished_at INTEGER
 		);`,
+		`CREATE TABLE IF NOT EXISTS cloud_outbox (
+			event_id TEXT PRIMARY KEY, entity_type TEXT NOT NULL, service TEXT NOT NULL,
+			track_id TEXT NOT NULL, operation TEXT NOT NULL, payload_json TEXT NOT NULL,
+			attempt INTEGER NOT NULL DEFAULT 0, next_attempt INTEGER NOT NULL,
+			last_error TEXT NOT NULL DEFAULT '', acknowledged_at INTEGER
+		);`,
+		`CREATE INDEX IF NOT EXISTS idx_cloud_outbox_ready ON cloud_outbox(acknowledged_at,next_attempt);`,
 		`CREATE INDEX IF NOT EXISTS idx_jobs_claim ON jobs(state, run_after, priority DESC, created_at);`}
 
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -232,12 +284,19 @@ func (s *Store) migrate(ctx context.Context) error {
 		return tx.Commit()
 	}
 
+	stmts = append(stmts, intelligenceSchema...)
 	for _, stmt := range stmts[1:] {
 		if _, err := tx.ExecContext(ctx, stmt); err != nil {
 			return fmt.Errorf("миграция схемы %d: %w", coreSchemaVersion, err)
 		}
 	}
 
+	if err := migrateTrackMetadata(ctx, tx); err != nil {
+		return err
+	}
+	if err := migrateListening(ctx, tx); err != nil {
+		return err
+	}
 	now := time.Now().UnixMilli()
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO schema_migrations(name, version, applied_at) VALUES ('core', ?, ?)
@@ -319,20 +378,26 @@ func (s *Store) FavoriteAdd(ctx context.Context, t domain.Track) error {
 	if s.db == nil {
 		return errors.New("sqlite store не инициализирован")
 	}
-	artistsJSON, err := json.Marshal(t.Artists)
-	if err != nil {
-		return err
-	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
+	if err = s.favoriteAddTx(ctx, tx, t); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+func (s *Store) favoriteAddTx(ctx context.Context, tx *sql.Tx, t domain.Track) error {
+	artistsJSON, err := json.Marshal(t.Artists)
+	if err != nil {
+		return err
+	}
 	result, err := tx.ExecContext(
 		ctx,
 		`INSERT INTO favorites
-		 (added_at, service, track_id, title, artists_json, album, duration_ms, artwork_url, external_url, playable_kind)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		 (added_at, service, track_id, title, artists_json, album, duration_ms, artwork_url, external_url, playable_kind, metadata_json)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT(service, track_id) DO NOTHING;`,
 		time.Now().UnixMilli(),
 		string(t.Service),
@@ -344,6 +409,7 @@ func (s *Store) FavoriteAdd(ctx context.Context, t domain.Track) error {
 		nullIfEmpty(t.ArtworkURL),
 		nullIfEmpty(t.ExternalURL),
 		string(t.PlayableKind),
+		metadataJSON(t),
 	)
 	if err != nil {
 		return err
@@ -352,10 +418,12 @@ func (s *Store) FavoriteAdd(ctx context.Context, t domain.Track) error {
 		if err = recordLibraryChange(ctx, tx, t, false); err != nil {
 			return err
 		}
+		if err = s.cloudOutboxEnqueueTx(ctx, tx, t, "add"); err != nil {
+			return err
+		}
 	}
-	return tx.Commit()
+	return nil
 }
-
 func (s *Store) FavoriteRemove(ctx context.Context, service domain.ServiceID, trackID string) error {
 	if s.db == nil {
 		return errors.New("sqlite store не инициализирован")
@@ -365,7 +433,13 @@ func (s *Store) FavoriteRemove(ctx context.Context, service domain.ServiceID, tr
 		return err
 	}
 	defer tx.Rollback()
-	_, err = tx.ExecContext(
+	if err = s.favoriteRemoveTx(ctx, tx, service, trackID); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+func (s *Store) favoriteRemoveTx(ctx context.Context, tx *sql.Tx, service domain.ServiceID, trackID string) error {
+	_, err := tx.ExecContext(
 		ctx,
 		`DELETE FROM favorites WHERE service = ? AND track_id = ?;`,
 		string(service),
@@ -377,7 +451,10 @@ func (s *Store) FavoriteRemove(ctx context.Context, service domain.ServiceID, tr
 	if err = recordLibraryChange(ctx, tx, domain.Track{Service: service, ID: trackID}, true); err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err = s.cloudOutboxEnqueueTx(ctx, tx, domain.Track{Service: service, ID: trackID}, "remove"); err != nil {
+		return err
+	}
+	return nil
 }
 
 func (s *Store) FavoriteList(ctx context.Context) ([]domain.Track, error) {
@@ -385,7 +462,7 @@ func (s *Store) FavoriteList(ctx context.Context) ([]domain.Track, error) {
 		return nil, errors.New("sqlite store не инициализирован")
 	}
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT service, track_id, title, artists_json, album, duration_ms, artwork_url, external_url, playable_kind
+		SELECT service, track_id, title, artists_json, album, duration_ms, artwork_url, external_url, playable_kind, metadata_json
 		FROM favorites
 		ORDER BY added_at DESC;
 	`)
@@ -406,8 +483,9 @@ func (s *Store) FavoriteList(ctx context.Context) ([]domain.Track, error) {
 			artworkURL   sql.NullString
 			externalURL  sql.NullString
 			playableKind string
+			extraJSON    string
 		)
-		if err := rows.Scan(&service, &trackID, &title, &artistsJSON, &album, &durationMs, &artworkURL, &externalURL, &playableKind); err != nil {
+		if err := rows.Scan(&service, &trackID, &title, &artistsJSON, &album, &durationMs, &artworkURL, &externalURL, &playableKind, &extraJSON); err != nil {
 			return nil, err
 		}
 		var artists []string
@@ -424,6 +502,7 @@ func (s *Store) FavoriteList(ctx context.Context) ([]domain.Track, error) {
 			ExternalURL:  externalURL.String,
 			PlayableKind: domain.PlayableKind(playableKind),
 		})
+		applyTrackMetadata(&out[len(out)-1], extraJSON)
 	}
 	return out, rows.Err()
 }
@@ -498,10 +577,21 @@ func (s *Store) SettingGet(ctx context.Context, key string) (string, bool, error
 		}
 		return "", false, err
 	}
+	if cloudSecret(key) {
+		plain, err := secrets.Open(s.secretScope(key), v.String)
+		return plain, true, err
+	}
 	return v.String, true, nil
 }
 
 func (s *Store) SettingSet(ctx context.Context, key string, value string) error {
+	if cloudSecret(key) {
+		var err error
+		value, err = secrets.Seal(s.secretScope(key), value)
+		if err != nil {
+			return err
+		}
+	}
 	if s.db == nil {
 		return errors.New("sqlite store не инициализирован")
 	}
@@ -700,11 +790,15 @@ func (s *Store) HistoryAdd(ctx context.Context, t domain.Track) error {
 	if err != nil {
 		return err
 	}
+	artist := ""
+	if len(t.Artists) > 0 {
+		artist = identity.Normalize(t.Artists[0])
+	}
 	_, err = s.db.ExecContext(
 		ctx,
 		`INSERT INTO history
-		 (played_at, service, track_id, title, artists_json, album, duration_ms, artwork_url, external_url, playable_kind)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
+		 (played_at, service, track_id, title, artists_json, album, duration_ms, artwork_url, external_url, playable_kind, metadata_json,recording_key,artist_key)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,?,?);`,
 		time.Now().UnixMilli(),
 		string(t.Service),
 		t.ID,
@@ -715,6 +809,9 @@ func (s *Store) HistoryAdd(ctx context.Context, t domain.Track) error {
 		nullIfEmpty(t.ArtworkURL),
 		nullIfEmpty(t.ExternalURL),
 		string(t.PlayableKind),
+		metadataJSON(t),
+		artist+"|"+identity.Normalize(t.Title),
+		artist,
 	)
 	return err
 }
@@ -727,7 +824,7 @@ func (s *Store) HistoryList(ctx context.Context, limit int) ([]store.HistoryRow,
 		limit = 200
 	}
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT played_at, service, track_id, title, artists_json, album, duration_ms, artwork_url, external_url, playable_kind
+		SELECT played_at, service, track_id, title, artists_json, album, duration_ms, artwork_url, external_url, playable_kind, metadata_json, COALESCE(event_id,''), heard_ms, qualified, listen_state, session_id, selection_origin, recommendation_request, end_reason
 		FROM history
 		ORDER BY played_at DESC
 		LIMIT ?;
@@ -740,24 +837,31 @@ func (s *Store) HistoryList(ctx context.Context, limit int) ([]store.HistoryRow,
 	out := make([]store.HistoryRow, 0, 64)
 	for rows.Next() {
 		var (
-			playedAt     int64
-			service      string
-			trackID      string
-			title        string
-			artistsJSON  string
-			album        sql.NullString
-			durationMs   sql.NullInt64
-			artworkURL   sql.NullString
-			externalURL  sql.NullString
-			playableKind string
+			playedAt                                       int64
+			service                                        string
+			trackID                                        string
+			title                                          string
+			artistsJSON                                    string
+			album                                          sql.NullString
+			durationMs                                     sql.NullInt64
+			artworkURL                                     sql.NullString
+			externalURL                                    sql.NullString
+			playableKind                                   string
+			extraJSON                                      string
+			eventID                                        string
+			heardMs                                        int64
+			qualified                                      bool
+			state, sessionID, origin, requestID, endReason string
 		)
-		if err := rows.Scan(&playedAt, &service, &trackID, &title, &artistsJSON, &album, &durationMs, &artworkURL, &externalURL, &playableKind); err != nil {
+		if err := rows.Scan(&playedAt, &service, &trackID, &title, &artistsJSON, &album, &durationMs, &artworkURL, &externalURL, &playableKind, &extraJSON, &eventID, &heardMs, &qualified, &state, &sessionID, &origin, &requestID, &endReason); err != nil {
 			return nil, err
 		}
 		var artists []string
 		_ = json.Unmarshal([]byte(artistsJSON), &artists)
 		out = append(out, store.HistoryRow{
 			PlayedAtMs: playedAt,
+			EventID:    eventID, HeardMs: heardMs, Qualified: qualified,
+			State: state, SessionID: sessionID, Origin: origin, RequestID: requestID, EndReason: endReason,
 			Track: domain.Track{
 				ID:           trackID,
 				Service:      domain.ServiceID(service),
@@ -770,6 +874,7 @@ func (s *Store) HistoryList(ctx context.Context, limit int) ([]store.HistoryRow,
 				PlayableKind: domain.PlayableKind(playableKind),
 			},
 		})
+		applyTrackMetadata(&out[len(out)-1].Track, extraJSON)
 	}
 	return out, rows.Err()
 }
@@ -881,7 +986,7 @@ func (s *Store) PlaylistCreate(ctx context.Context, title, description string) (
 		return domain.UserPlaylist{}, errors.New("sqlite store не инициализирован")
 	}
 	now := time.Now().UnixMilli()
-	id := fmt.Sprintf("pl_%d", now)
+	id := uuid.NewString()
 	_, err := s.db.ExecContext(
 		ctx,
 		`INSERT INTO playlists(id, title, description, created_at) VALUES(?, ?, ?, ?);`,
@@ -907,7 +1012,7 @@ func (s *Store) PlaylistList(ctx context.Context) ([]domain.UserPlaylist, error)
 		SELECT p.id, p.title, p.description, p.created_at,
 		       (SELECT COUNT(*) FROM playlist_tracks pt WHERE pt.playlist_id = p.id) AS track_count
 		FROM playlists p
-		ORDER BY p.created_at DESC;
+		ORDER BY p.sort_order ASC,p.created_at DESC,p.id ASC;
 	`)
 	if err != nil {
 		return nil, err
@@ -1012,7 +1117,7 @@ func (s *Store) PlaylistTracks(ctx context.Context, playlistID string) ([]domain
 		return nil, errors.New("sqlite store не инициализирован")
 	}
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT service, track_id, title, artists_json, album, duration_ms, artwork_url, external_url, playable_kind
+		SELECT service, track_id, title, artists_json, album, duration_ms, artwork_url, external_url, playable_kind, metadata_json
 		FROM playlist_tracks
 		WHERE playlist_id = ?
 		ORDER BY added_at ASC;
@@ -1034,8 +1139,9 @@ func (s *Store) PlaylistTracks(ctx context.Context, playlistID string) ([]domain
 			artworkURL   sql.NullString
 			externalURL  sql.NullString
 			playableKind string
+			extraJSON    string
 		)
-		if err := rows.Scan(&service, &trackID, &title, &artistsJSON, &album, &durationMs, &artworkURL, &externalURL, &playableKind); err != nil {
+		if err := rows.Scan(&service, &trackID, &title, &artistsJSON, &album, &durationMs, &artworkURL, &externalURL, &playableKind, &extraJSON); err != nil {
 			return nil, err
 		}
 		var artists []string
@@ -1051,6 +1157,7 @@ func (s *Store) PlaylistTracks(ctx context.Context, playlistID string) ([]domain
 			ExternalURL:  externalURL.String,
 			PlayableKind: domain.PlayableKind(playableKind),
 		})
+		applyTrackMetadata(&out[len(out)-1], extraJSON)
 	}
 	return out, rows.Err()
 }
@@ -1066,8 +1173,8 @@ func (s *Store) PlaylistAddTrack(ctx context.Context, playlistID string, t domai
 	_, err = s.db.ExecContext(
 		ctx,
 		`INSERT INTO playlist_tracks
-		 (playlist_id, added_at, service, track_id, title, artists_json, album, duration_ms, artwork_url, external_url, playable_kind)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		 (playlist_id, added_at, service, track_id, title, artists_json, album, duration_ms, artwork_url, external_url, playable_kind, metadata_json)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT(playlist_id, service, track_id) DO NOTHING;`,
 		playlistID,
 		time.Now().UnixMilli(),
@@ -1080,6 +1187,7 @@ func (s *Store) PlaylistAddTrack(ctx context.Context, playlistID string, t domai
 		nullIfEmpty(t.ArtworkURL),
 		nullIfEmpty(t.ExternalURL),
 		string(t.PlayableKind),
+		metadataJSON(t),
 	)
 	return err
 }
@@ -1147,8 +1255,12 @@ func (s *Store) ResetAllData(ctx context.Context) error {
 	defer func() { _ = tx.Rollback() }()
 
 	tables := []string{
+		"cloud_outbox", "cloud_inbox_events", "cloud_entity_tombstones", "cloud_command_receipts", "cloud_taste_signals", "cloud_behavior_events",
+		"dj_plans", "dj_candidates", "dj_feedback", "dj_sessions",
 		"library_entries", "library_clock",
 		"history",
+		"listening_outbox",
+		"smart_collections",
 		"favorites",
 		"playlist_tracks",
 		"playlists",
@@ -1157,12 +1269,20 @@ func (s *Store) ResetAllData(ctx context.Context) error {
 		"settings",
 		"tokens",
 		"reco_cache",
-		"notifications",
+		"notifications", "recommendation_impressions", "recommendation_interactions",
+	}
+	// A local factory reset must not turn the new projection triggers into
+	// account-wide delete commands when the user signs in again.
+	if _, err = tx.ExecContext(ctx, `UPDATE cloud_apply_context SET active=1 WHERE id=1`); err != nil {
+		return err
 	}
 	for _, t := range tables {
 		if _, err := tx.ExecContext(ctx, fmt.Sprintf(`DELETE FROM %s;`, t)); err != nil {
 			return fmt.Errorf("сброс таблицы %s: %w", t, err)
 		}
+	}
+	if _, err = tx.ExecContext(ctx, `UPDATE cloud_apply_context SET active=0 WHERE id=1`); err != nil {
+		return err
 	}
 	return tx.Commit()
 }
@@ -1426,4 +1546,38 @@ func scanJob(scanner jobScanner) (store.Job, error) {
 		job.FinishedAtMs = finished.Int64
 	}
 	return job, nil
+}
+
+func cloudSecret(key string) bool { return key == "cloud.accessToken" || key == "cloud.refreshToken" }
+func (s *Store) secretScope(key string) string {
+	path, _ := filepath.Abs(s.dbPath)
+	return "CryonCloud/" + filepath.Clean(path) + "/" + key
+}
+func (s *Store) migrateCloudSecrets(ctx context.Context) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, key := range []string{"cloud.accessToken", "cloud.refreshToken"} {
+		var value string
+		err = tx.QueryRowContext(ctx, `SELECT COALESCE(value,'') FROM settings WHERE key=?`, key).Scan(&value)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if secrets.Protected(value) {
+			continue
+		}
+		sealed, err := secrets.Seal(s.secretScope(key), value)
+		if err != nil {
+			return err
+		}
+		if _, err = tx.ExecContext(ctx, `UPDATE settings SET value=? WHERE key=?`, sealed, key); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }

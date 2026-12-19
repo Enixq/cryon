@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"reflect"
+	"strings"
 )
 
 // Рефлексивный RPC-мост, общий для LAN-сервера и встроенного Android-сервера.
@@ -33,6 +34,10 @@ func (a *App) serveRPC(w http.ResponseWriter, r *http.Request) {
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeRPCError(w, "неверный запрос: "+err.Error(), http.StatusBadRequest)
 		return
+	}
+	if !strings.HasPrefix(req.Method, "Cloud") && req.Method != "LogoutAccount" && req.Method != "LoginAccount" && req.Method != "RegisterAccount" && req.Method != "ContinueAsGuest" {
+		release := GuardProfileOperation(a)
+		defer release()
 	}
 	method := reflect.ValueOf(a).MethodByName(req.Method)
 	if !method.IsValid() {

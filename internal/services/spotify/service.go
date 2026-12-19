@@ -135,18 +135,23 @@ func (s *Service) apiSearch(ctx context.Context, query string) ([]domain.Track, 
 	var sr struct {
 		Tracks struct {
 			Items []struct {
-				ID         string `json:"id"`
-				Name       string `json:"name"`
-				DurationMs int    `json:"duration_ms"`
-				ExternalU  struct {
+				ID          string `json:"id"`
+				Name        string `json:"name"`
+				DurationMs  int    `json:"duration_ms"`
+				Explicit    *bool  `json:"explicit"`
+				ExternalIDs struct {
+					ISRC string `json:"isrc"`
+				} `json:"external_ids"`
+				ExternalU struct {
 					Spotify string `json:"spotify"`
 				} `json:"external_urls"`
 				Artists []struct {
 					Name string `json:"name"`
 				} `json:"artists"`
 				Album struct {
-					Name   string `json:"name"`
-					Images []struct {
+					ReleaseDate string `json:"release_date"`
+					Name        string `json:"name"`
+					Images      []struct {
 						URL string `json:"url"`
 					} `json:"images"`
 				} `json:"album"`
@@ -173,13 +178,16 @@ func (s *Service) apiSearch(ctx context.Context, query string) ([]domain.Track, 
 			artwork = it.Album.Images[0].URL
 		}
 		out = append(out, domain.Track{
-			ID:         it.ID,
-			Service:    domain.ServiceSpotify,
-			Title:      it.Name,
-			Artists:    artists,
-			Album:      it.Album.Name,
-			DurationMs: it.DurationMs,
-			ArtworkURL: artwork,
+			ISRC:        it.ExternalIDs.ISRC,
+			ReleaseDate: it.Album.ReleaseDate,
+			VersionInfo: spotifyVersionInfo(it.Explicit),
+			ID:          it.ID,
+			Service:     domain.ServiceSpotify,
+			Title:       it.Name,
+			Artists:     artists,
+			Album:       it.Album.Name,
+			DurationMs:  it.DurationMs,
+			ArtworkURL:  artwork,
 			ExternalURL: firstNonEmpty(
 				it.ExternalU.Spotify,
 				"https://open.spotify.com/track/"+it.ID,
@@ -189,6 +197,16 @@ func (s *Service) apiSearch(ctx context.Context, query string) ([]domain.Track, 
 		})
 	}
 	return out, nil
+}
+
+func spotifyVersionInfo(explicit *bool) domain.VersionInfo {
+	v := domain.VersionInfo{Kind: domain.VersionUnknown, ContentRating: domain.ContentUnknown, Source: domain.ServiceSpotify}
+	if explicit != nil && *explicit {
+		v.ContentRating = domain.ContentExplicit
+		v.Confidence = 1
+		v.Evidence = "provider_content_rating"
+	}
+	return v
 }
 
 // LikedTracks loads a listener's saved tracks using an OAuth user access token.

@@ -1,6 +1,8 @@
-import { Outlet, useLocation } from "react-router-dom";
+import { PlaybackStatus } from "../shared/ui/PlaybackStatus";
+import { NavLink, Outlet, useLocation } from "react-router-dom";
+import { Settings, UserRound } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 import { Sidebar } from "./Sidebar";
 import { Topbar } from "./Topbar";
 import { NowPlayingPanel } from "./NowPlayingPanel";
@@ -9,15 +11,17 @@ import { BottomNav } from "./BottomNav";
 import { MobileMiniPlayer } from "./MobileMiniPlayer";
 import { MobileNowPlayingSheet } from "./MobileNowPlaying";
 import { useAudioEngine } from "../store/audioEngine";
+import { listeningOutbox } from "../store/listeningOutbox";
 import { useRadioAutoplay } from "../shared/lib/useRadioAutoplay";
 import { usePlaybackPreload } from "../shared/lib/usePlaybackPreload";
-import { usePlayerStore } from "../store/playerStore";
+import { usePlaybackView as usePlayerStore } from "../shared/lib/playbackView";
 import { useTrackCover } from "../shared/lib/useTrackCover";
 import { useCoverPalette } from "../shared/lib/useCoverPalette";
 import {
   onYandexConnected,
   onSourceStatusChanged,
   onNotificationsChanged,
+  onRecommendationEngineChanged,
 } from "../shared/api/client";
 import { useNotificationStore } from "../store/notificationStore";
 import { usePlaybackSettingsStore } from "../store/playbackSettingsStore";
@@ -34,7 +38,9 @@ import { ShareTrackModal } from "./ShareTrackModal";
 import { RouteErrorBoundary } from "./ErrorBoundary";
 import { notify } from "../store/notificationStore";
 import { apiV1BaseUrl } from "../shared/api/v1";
-import { useDeviceSync } from "../shared/lib/useDeviceSync";
+import { useCloudLifecycle } from "../shared/lib/useCloudLifecycle";
+import { startCloudConnect } from "../shared/lib/cloudConnect";
+import { RecommendationEngineBadge } from "../shared/ui/RecommendationEngineBadge";
 import type { CSSProperties } from "react";
 
 // Ключи запросов, зависящих от подключённых источников: их выдача меняется
@@ -50,13 +56,25 @@ const SOURCE_DEPENDENT_QUERY_KEYS = [
   ["collection"],
 ];
 
+const RECOMMENDATION_QUERY_ROOTS = new Set([
+  "recommendations",
+  "autoMix",
+  "newReleases",
+  "collection",
+  "recommendationDiagnostic",
+  "djCollection",
+  "universeRecommendations",
+]);
+
 /**
  * Общий каркас приложения: боковая навигация, верхняя строка, контент,
  * правая панель "Сейчас играет" и нижняя панель воспроизведения.
  */
 export function AppLayout() {
+  useEffect(() => listeningOutbox().attach(), []);
+  useCloudLifecycle();
+  useEffect(startCloudConnect, []);
   const location = useLocation();
-  const [deviceConnectionRevision, setDeviceConnectionRevision] = useState(0);
   // Реальный движок воспроизведения (mpv или HTML5 <audio>).
   useAudioEngine();
   // Радио-очередь пополняется заранее, а не в момент её опустошения.
@@ -71,12 +89,6 @@ export function AppLayout() {
   useMediaSession();
 
   useEffect(() => {
-    const onChange = () => setDeviceConnectionRevision((revision) => revision + 1);
-    window.addEventListener("cryon:device-connection-changed", onChange);
-    return () => window.removeEventListener("cryon:device-connection-changed", onChange);
-  }, []);
-
-  useEffect(() => {
     let cancelled = false;
     const check = async () => {
       try {
@@ -87,7 +99,7 @@ export function AppLayout() {
           notify({
             kind: "info",
             title: "Доступно обновление Cryon",
-            message: `Новая версия ${release.latest} доступна в разделе «Настройки → Общее».`,
+            message: `Новая версия ${release.latest} доступна в разделе «Настройки → Приложение».`,
           });
         }
       } catch {
@@ -99,8 +111,6 @@ export function AppLayout() {
       cancelled = true;
     };
   }, []);
-
-  useDeviceSync(deviceConnectionRevision);
 
   // Аппаратная кнопка / жест «Назад» на Android: закрыть оверлей → шаг назад по
   // истории → на «Главную» → и только затем выход. Без этого WebView по
@@ -131,6 +141,15 @@ export function AppLayout() {
       offYandex();
       offStatus();
     };
+  }, [queryClient]);
+
+  useEffect(() => {
+    const invalidate = () => {
+      void queryClient.invalidateQueries({
+        predicate: (query) => RECOMMENDATION_QUERY_ROOTS.has(String(query.queryKey[0] ?? "")),
+      });
+    };
+    return onRecommendationEngineChanged(invalidate);
   }, [queryClient]);
 
   // Оповещения (задача 24): загружаем список из SQLite при старте и
@@ -207,6 +226,15 @@ export function AppLayout() {
              Скролл-контент на всю высоту, под ним мини-плеер и нижняя
              навигация; полноэкранный «Сейчас играет» — оверлеем поверх. */
           <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+            <header className="flex shrink-0 items-center justify-end gap-1 border-b border-white/5 px-3 py-2" aria-label="Служебные действия">
+              <RecommendationEngineBadge />
+              <NavLink to="/settings" aria-label="Настройки" className="grid h-9 w-9 place-items-center rounded-lg text-slate-400 hover:bg-white/10 hover:text-white">
+                <Settings size={18} />
+              </NavLink>
+              <NavLink to="/profile" aria-label="Профиль" className="grid h-9 w-9 place-items-center rounded-lg text-slate-400 hover:bg-white/10 hover:text-white">
+                <UserRound size={18} />
+              </NavLink>
+            </header>
             <main className="min-w-0 flex-1 overflow-y-auto overflow-x-hidden px-3 pb-4 pt-[calc(8px+var(--safe-top))] sm:px-4">
               <div
                 key={`${location.pathname}${location.search}`}
@@ -217,6 +245,7 @@ export function AppLayout() {
                 </RouteErrorBoundary>
               </div>
             </main>
+            <PlaybackStatus />
             <MobileMiniPlayer />
             <BottomNav />
           </div>
@@ -256,6 +285,7 @@ export function AppLayout() {
                   </>
                 ) : null}
               </div>
+              <PlaybackStatus />
               <PlayerBar />
             </div>
           </>

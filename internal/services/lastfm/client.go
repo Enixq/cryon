@@ -70,6 +70,8 @@ func (c *Client) Available() bool {
 type Artist struct {
 	Name  string
 	Match float64 // близость 0..1 (Last.fm отдаёт строкой)
+	MBID  string
+	URL   string
 }
 
 // Track — похожий трек из ответа Last.fm.
@@ -104,6 +106,8 @@ func (c *Client) SimilarArtists(ctx context.Context, artist string, limit int) (
 			Artist []struct {
 				Name  string `json:"name"`
 				Match string `json:"match"`
+				MBID  string `json:"mbid"`
+				URL   string `json:"url"`
 			} `json:"artist"`
 		} `json:"similarartists"`
 		Error   int    `json:"error"`
@@ -126,7 +130,7 @@ func (c *Client) SimilarArtists(ctx context.Context, artist string, limit int) (
 		if name == "" {
 			continue
 		}
-		out = append(out, Artist{Name: name, Match: parseMatch(a.Match)})
+		out = append(out, Artist{Name: name, Match: parseMatch(a.Match), MBID: a.MBID, URL: a.URL})
 	}
 	return out, nil
 }

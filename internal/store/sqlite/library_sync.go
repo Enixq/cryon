@@ -25,7 +25,7 @@ func portableTrack(track domain.Track) (domain.Track, bool) {
 		return domain.Track{}, false
 	}
 	// Only explicit catalogue metadata travels; local paths and credentials do not.
-	result := domain.Track{ID: track.ID, Service: track.Service, Title: track.Title, Artists: track.Artists, Album: track.Album, DurationMs: track.DurationMs, PlayableKind: track.PlayableKind}
+	result := domain.Track{ID: track.ID, Service: track.Service, Title: track.Title, Artists: track.Artists, Album: track.Album, Genre: track.Genre, Tags: track.Tags, ISRC: track.ISRC, ReleaseDate: track.ReleaseDate, DurationMs: track.DurationMs, PlayableKind: track.PlayableKind}
 	publicURL := func(value string) string {
 		uri, err := url.Parse(value)
 		if err != nil || uri.Host == "" || uri.User != nil || len(value) > 4096 || (uri.Scheme != "https" && uri.Scheme != "http") {
@@ -177,7 +177,7 @@ func (s *Store) LibrarySyncMerge(ctx context.Context, entries []store.LibraryEnt
 			_, err = tx.ExecContext(ctx, `DELETE FROM favorites WHERE service=? AND track_id=?`, track.Service, track.ID)
 		} else {
 			artists, _ := json.Marshal(track.Artists)
-			_, err = tx.ExecContext(ctx, `INSERT INTO favorites(added_at,service,track_id,title,artists_json,album,duration_ms,artwork_url,external_url,playable_kind) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(service,track_id) DO UPDATE SET title=excluded.title,artists_json=excluded.artists_json,album=excluded.album,duration_ms=excluded.duration_ms,artwork_url=excluded.artwork_url,external_url=excluded.external_url,playable_kind=excluded.playable_kind`, time.Now().UnixMilli(), track.Service, track.ID, track.Title, string(artists), track.Album, track.DurationMs, track.ArtworkURL, track.ExternalURL, track.PlayableKind)
+			_, err = tx.ExecContext(ctx, `INSERT INTO favorites(added_at,service,track_id,title,artists_json,album,duration_ms,artwork_url,external_url,playable_kind,metadata_json) VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(service,track_id) DO UPDATE SET title=excluded.title,artists_json=excluded.artists_json,album=excluded.album,duration_ms=excluded.duration_ms,artwork_url=excluded.artwork_url,external_url=excluded.external_url,playable_kind=excluded.playable_kind,metadata_json=excluded.metadata_json`, time.Now().UnixMilli(), track.Service, track.ID, track.Title, string(artists), track.Album, track.DurationMs, track.ArtworkURL, track.ExternalURL, track.PlayableKind, metadataJSON(track))
 		}
 		if err != nil {
 			return 0, err

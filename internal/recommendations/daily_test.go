@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"reflect"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -34,8 +35,8 @@ func TestDailyMixKeepsFavoritesAfterListeningAndAcrossReloads(t *testing.T) {
 	}
 	cache := &dailyCache{fakeSettings: newFakeSettings(), cache: map[string]string{}}
 	var history []store.HistoryRow
-	searches := 0
-	e := &Engine{store: cache, favFn: func(context.Context) ([]domain.Track, error) { return favs, nil }, histFn: func(context.Context, int) ([]store.HistoryRow, error) { return history, nil }, search: func(context.Context, string) ([]domain.Track, error) { searches++; return nil, nil }}
+	var searches atomic.Int64
+	e := &Engine{store: cache, favFn: func(context.Context) ([]domain.Track, error) { return favs, nil }, histFn: func(context.Context, int) ([]store.HistoryRow, error) { return history, nil }, search: func(context.Context, string) ([]domain.Track, error) { searches.Add(1); return nil, nil }}
 	first, err := e.AutoMix(ctx, MixDaily, 30)
 	if err != nil || len(first) != 30 {
 		t.Fatalf("mix: %d %v", len(first), err)
@@ -43,12 +44,12 @@ func TestDailyMixKeepsFavoritesAfterListeningAndAcrossReloads(t *testing.T) {
 	for _, track := range first {
 		history = append(history, store.HistoryRow{Track: track, PlayedAtMs: time.Now().UnixMilli()})
 	}
-	before := searches
+	before := searches.Load()
 	second, err := e.AutoMix(ctx, MixDaily, 30)
 	if err != nil || !reflect.DeepEqual(first, second) {
 		t.Fatalf("listening drained/reordered mix: %d %v", len(second), err)
 	}
-	if searches != before {
+	if searches.Load() != before {
 		t.Fatal("cached mix unnecessarily rebuilt")
 	}
 	if _, err = e.SetFeedback(ctx, first[0].Artists[0], first[0].Title, -1); err != nil {

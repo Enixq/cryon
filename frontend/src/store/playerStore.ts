@@ -2,8 +2,11 @@ import { create } from "zustand";
 import type { RepeatMode, Track } from "../shared/types";
 import { clamp } from "../shared/lib/format";
 import { initialQueue } from "../mocks/data";
-import { isWailsRuntime, addFavorite, removeFavorite } from "../shared/api/client";
+import { isWailsRuntime, addFavorite, addHistory, removeFavorite } from "../shared/api/client";
 import { notify } from "./notificationStore";
+import { reportDJEvent } from "../shared/api/intelligence";
+import { observeListening } from "./listeningTime";
+import { recordRecommendationInteraction, type ListeningOrigin, type ListeningEndReason } from "../shared/api/listening";
 import {
   consumeRadioCompletion,
   isRadioArtistBlocked,
@@ -16,7 +19,23 @@ import {
 // для веб-разработки (vite dev без backend), чтобы UI был наполнен.
 const startingQueue: Track[] = isWailsRuntime() ? [] : initialQueue;
 
+function recordQueued(track: Track, position: number) {
+  if (!track.recommendationId) return;
+  void recordRecommendationInteraction({
+    eventId: crypto.randomUUID(),
+    requestId: track.recommendationId,
+    recordingId: `${track.source}:${track.id}`,
+    sourceId: `${track.source}:${track.id}`,
+    origin: "recommendation",
+    status: "queued",
+    position,
+    atMs: Date.now(),
+  });
+}
+
 interface PlayerState {
+  selectionOrigin: ListeningOrigin;
+  previousEndReason: ListeningEndReason;
   /** Transport state is shared; only the selected device produces sound. */
   playbackOnThisDevice: boolean;
   playbackDeviceId: string;
@@ -40,6 +59,7 @@ interface PlayerState {
    */
   radio: boolean;
   radioSeed: Track | null;
+  flowSessionId: string;
   startTrackRadio: (track: Track, tracks?: Track[], initial?: Track) => void;
 
   /** Цель перемотки в секундах и счётчик запросов (для движка звука). */
@@ -55,7 +75,7 @@ interface PlayerState {
   play: () => void;
   pause: () => void;
   togglePlay: () => void;
-  next: () => void;
+  next: (reason?: unknown) => void;
   previous: () => void;
   seek: (seconds: number) => void;
   /** Позиция от движка воспроизведения (mpv или <audio>). */
@@ -115,6 +135,8 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   remoteSeekNonce: 0,
   pairedDeviceId: "",
   queue: startingQueue,
+  selectionOrigin: "unknown",
+  previousEndReason: "track_change",
   currentIndex: 0,
   isPlaying: false,
   progress: 0,
@@ -124,6 +146,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   repeat: "off",
   radio: false,
   radioSeed: null,
+  flowSessionId: "",
   seekTarget: 0,
   seekNonce: 0,
   seekRevision: 0,
@@ -138,12 +161,14 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   pause: () => set({ isPlaying: false, radioWaiting: false }),
   togglePlay: () => set((s) => ({ isPlaying: !s.isPlaying, radioWaiting: false })),
 
-  next: () => {
+  next: (reason) => {
     const { queue, currentIndex, repeat, shuffle } = get();
     if (queue.length === 0) return;
     const current = queue[currentIndex];
     const duration = get().effectiveDuration();
-    const completed = Boolean(get().radio && current && consumeRadioCompletion(current));
+    const completed = Boolean(
+      current && (get().radio || current.djSessionId) && consumeRadioCompletion(current),
+    );
     if (
       get().radio &&
       current &&
@@ -151,9 +176,12 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       get().isPlaying &&
       (duration <= 0 || get().progress / duration < 0.5)
     ) {
-      recordRadioSignal(current, "skipped");
+      recordRadioSignal(current, "skipped", get().progress * 1000);
+    } else if (current && (get().radio || current.djSessionId) && !completed && get().isPlaying) {
+      reportDJEvent(current, "skip", get().progress * 1000);
     }
     if (repeat === "one") {
+      if (current) reportDJEvent(current, "replay", get().progress * 1000);
       // Перезапуск текущего трека. Одного set({progress:0}) недостаточно:
       // движок звука реагирует только на seekNonce, поэтому раньше полоска
       // прогресса прыгала в начало, а звук продолжал играть с того же места.
@@ -189,6 +217,8 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     }
     set({
       currentIndex: nextIndex,
+      selectionOrigin: shuffle ? "shuffle" : get().radio ? "radio" : reason === "completed" ? "autoplay" : "queue",
+      previousEndReason: reason === "playback_error" ? "playback_error" : reason === "completed" ? "completed" : "user_skip",
       progress: 0,
       isPlaying: true,
       engineDuration: 0,
@@ -202,12 +232,15 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     // Если прошло больше 3 секунд — перемотка в начало трека. Через seek(),
     // иначе движок звука не получает сигнал и трек продолжает играть дальше.
     if (progress > 3) {
+      if (queue[currentIndex]) reportDJEvent(queue[currentIndex], "replay", progress * 1000);
       get().seek(0);
       return;
     }
     const prevIndex = currentIndex - 1 < 0 ? 0 : currentIndex - 1;
     set({
       currentIndex: prevIndex,
+      selectionOrigin: "queue",
+      previousEndReason: "track_change",
       progress: 0,
       isPlaying: true,
       engineDuration: 0,
@@ -230,6 +263,8 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
 
   // Позиция, пришедшая от реального движка воспроизведения.
   setEnginePosition: (seconds) => {
+    const current = get().currentTrack();
+    if (current) observeListening(current.id, seconds, get().isPlaying);
     const max = get().effectiveDuration();
     set({ progress: clamp(seconds, 0, max || seconds) });
   },
@@ -266,14 +301,23 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     })),
   toggleRadio: () => {
     resetRadioSession();
-    set((s) => ({ radio: !s.radio, radioSeed: null, radioWaiting: false }));
+    set((s) => ({ radio: !s.radio, radioSeed: null, radioWaiting: false, flowSessionId: "" }));
   },
 
   startTrackRadio: (track, tracks, initial) => {
     resetRadioSession();
     set({
+      flowSessionId: "",
       queue: tracks?.length ? tracks : [track],
-      currentIndex: initial && tracks ? Math.max(0, tracks.findIndex((t) => t.id === initial.id)) : 0,
+      selectionOrigin: "radio",
+      previousEndReason: "track_change",
+      currentIndex:
+        initial && tracks
+          ? Math.max(
+              0,
+              tracks.findIndex((t) => t.id === initial.id),
+            )
+          : 0,
       progress: 0,
       engineDuration: 0,
       isPlaying: true,
@@ -286,16 +330,23 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   },
 
   playTrack: (track, queue) => {
-    if (queue) set({ radioSeed: null });
+    set({ selectionOrigin: track.flowSessionId ? "radio" : queue ? "playlist" : "manual", previousEndReason: "track_change" });
+    // The Vite fallback has no native audio callback. Record the user initiated
+    // start immediately so the web history remains useful; native runtimes
+    // still record only after the actual engine reports playback.
+    if (!isWailsRuntime()) void addHistory(track);
+    if (queue) set({ radioSeed: null, flowSessionId: track.flowSessionId || "", ...(track.flowSessionId ? { radio: true, repeat: "off" as const } : {}) });
     // История пишется в одном месте — в audioEngine, когда трек реально
     // стартует. Раньше запись дублировалась ещё и здесь, и каждое
     // прослушивание попадало в SQLite дважды: список истории показывал
     // дубли, а профиль вкусов удваивал вес артиста.
     if (queue && queue.length > 0) {
+      queue.forEach((item) => reportDJEvent(item, "track_queued"));
       const index = Math.max(
         0,
         queue.findIndex((t) => t.id === track.id),
       );
+      queue.forEach((item, position) => recordQueued(item, position));
       set({
         queue,
         currentIndex: index,
@@ -333,6 +384,8 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     if (index < 0 || index >= queue.length) return;
     set({
       currentIndex: index,
+      selectionOrigin: "queue",
+      previousEndReason: "track_change",
       progress: 0,
       isPlaying: true,
       engineDuration: 0,
@@ -375,7 +428,12 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   },
 
   addToQueue: (track) =>
-    set((s) => (s.queue.some((t) => t.id === track.id) ? s : { queue: [...s.queue, track] })),
+    set((s) => {
+      if (s.queue.some((t) => t.id === track.id)) return s;
+      const position = s.queue.length;
+      recordQueued(track, position);
+      return { queue: [...s.queue, track] };
+    }),
 
   appendToQueue: (tracks) =>
     set((s) => {
@@ -386,6 +444,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
         return true;
       });
       if (fresh.length === 0) return {};
+      fresh.forEach((track, index) => recordQueued(track, s.queue.length + index));
       return { queue: [...s.queue, ...fresh] };
     }),
 

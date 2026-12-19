@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -90,7 +91,7 @@ var streamProxyClient = &http.Client{
 	Timeout: 0,
 	// Редиректы googlevideo/сервисов проходим сами — заголовок Range должен
 	// уехать и на конечный хост.
-	CheckRedirect: func(*http.Request, []*http.Request) error { return nil },
+	CheckRedirect: limitStreamRedirects,
 }
 
 // streamDownloadClient — клиент скачивания потока в кэш. Фазовые таймауты, а не
@@ -110,7 +111,14 @@ var streamDownloadClient = &http.Client{
 		MaxIdleConns:          8,
 		IdleConnTimeout:       90 * time.Second,
 	},
-	CheckRedirect: func(*http.Request, []*http.Request) error { return nil },
+	CheckRedirect: limitStreamRedirects,
+}
+
+func limitStreamRedirects(_ *http.Request, via []*http.Request) error {
+	if len(via) >= 10 {
+		return errors.New("слишком много перенаправлений аудиопотока")
+	}
+	return nil
 }
 
 // streamProxyHeaders — заголовки запроса, которые имеет смысл передать наверх.
@@ -424,9 +432,9 @@ func (h *localAssetHandler) ensureStreamFile(ctx context.Context, service, track
 	// Быстрый путь: файл уже в кэше.
 	streamFileCache.Lock()
 	if hit, ok := streamFileCache.m[key]; ok && time.Since(hit.at) < streamFileTTL {
-		streamFileCache.Unlock()
 		if f, err := os.Open(hit.path); err == nil {
 			if ct := readStreamFileContentType(hit.path); ct != "" {
+				streamFileCache.Unlock()
 				return f, ct, nil
 			}
 			f.Close()
@@ -467,6 +475,7 @@ func (h *localAssetHandler) ensureStreamFile(ctx context.Context, service, track
 	if call.err == nil {
 		streamFileCache.m[key] = cachedStreamFile{path: call.path, size: call.size, at: time.Now()}
 		h.pruneStreamFileCacheLocked()
+		pruneStreamDiskCacheLocked(filepath.Dir(call.path))
 	}
 	streamFileCache.Unlock()
 	close(call.done)
@@ -562,6 +571,17 @@ func (h *localAssetHandler) downloadStreamToFile(ctx context.Context, service, t
 			resp.Body.Close()
 			return "", 0, fmt.Errorf("источник вернул HTTP %d", resp.StatusCode)
 		}
+		if resp.StatusCode == http.StatusPartialContent {
+			first, last, _, valid := parseContentRangeTotal(resp.Header.Get("Content-Range"))
+			if !valid || first != have || (resp.ContentLength >= 0 && resp.ContentLength != last-first+1) {
+				// Appending a range from another offset silently corrupts audio.
+				// Discard the partial file and retry from the beginning instead.
+				resp.Body.Close()
+				_ = os.Remove(partPath)
+				h.backoff(ctx, attempt)
+				continue
+			}
+		}
 		if contentType == "" {
 			contentType = resp.Header.Get("Content-Type")
 		}
@@ -580,20 +600,22 @@ func (h *localAssetHandler) downloadStreamToFile(ctx context.Context, service, t
 			baseProgress = 0
 		}
 		progressOutput := &transferWriter{ctx: ctx, dst: f, done: baseProgress, total: expectedProgress}
-		written, err := h.copyWithLimit(progressOutput, resp.Body, streamFileMaxBytes)
+		remaining := streamFileMaxBytes - baseProgress
+		written, err := h.copyWithLimit(progressOutput, resp.Body, remaining)
 		closeErr := f.Close()
 		resp.Body.Close()
 		if err == nil {
 			err = closeErr
 		}
-		if written >= streamFileMaxBytes {
+		if written >= remaining {
+			_ = os.Remove(partPath)
 			return "", 0, fmt.Errorf("поток превышает допустимый размер")
 		}
 
 		// Определяем полную длину и проверяем полноту файла.
 		expected := expectedStreamLength(resp, have, shouldTruncate)
 		fi, statErr := os.Stat(partPath)
-		if err == nil && statErr == nil && (expected <= 0 || fi.Size() >= expected) {
+		if err == nil && statErr == nil && (expected <= 0 || fi.Size() == expected) {
 			// Скачивание завершено.
 			if rmErr := os.Remove(finalPath); rmErr != nil && !os.IsNotExist(rmErr) {
 				return "", 0, rmErr
@@ -606,6 +628,9 @@ func (h *localAssetHandler) downloadStreamToFile(ctx context.Context, service, t
 		}
 		if err != nil && ctx.Err() != nil {
 			break
+		}
+		if statErr == nil && expected > 0 && fi.Size() > expected {
+			_ = os.Remove(partPath)
 		}
 		// Прервано/неполно — оставим partial для докачки на следующем заходе.
 		h.backoff(ctx, attempt)
@@ -675,6 +700,7 @@ func (h *localAssetHandler) pruneStreamFileCacheLocked() {
 	for k, v := range streamFileCache.m {
 		if v.at.Before(stale) {
 			_ = os.Remove(v.path)
+			_ = os.Remove(contentTypeSidecar(v.path))
 			delete(streamFileCache.m, k)
 		}
 	}
@@ -691,7 +717,92 @@ func (h *localAssetHandler) pruneStreamFileCacheLocked() {
 			break
 		}
 		_ = os.Remove(streamFileCache.m[oldestKey].path)
+		_ = os.Remove(contentTypeSidecar(streamFileCache.m[oldestKey].path))
 		delete(streamFileCache.m, oldestKey)
+	}
+}
+
+// Previous processes leave files without an in-memory cache entry. Bound those
+// too; only our exact hashed filenames are eligible, never arbitrary user files.
+// Caller holds streamFileCache.Lock so active downloads cannot be mistaken for
+// abandoned partial files or metadata.
+func pruneStreamDiskCacheLocked(dir string) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	protected := map[string]bool{}
+	for _, cached := range streamFileCache.m {
+		if filepath.Dir(cached.path) == dir {
+			protected[filepath.Base(cached.path)] = true
+		}
+	}
+	for key := range streamFileCache.infl {
+		sum := sha256.Sum256([]byte(key))
+		protected[hex.EncodeToString(sum[:])[:24]] = true
+	}
+	validBase := func(name string) bool {
+		if len(name) != 24 {
+			return false
+		}
+		for _, c := range name {
+			if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
+				return false
+			}
+		}
+		return true
+	}
+	remove := func(name string) {
+		path := filepath.Join(dir, name)
+		if err := os.Remove(path); err == nil || os.IsNotExist(err) {
+			_ = os.Remove(contentTypeSidecar(path))
+		}
+	}
+	type diskFile struct {
+		name     string
+		modified time.Time
+	}
+	var complete []diskFile
+	stale := time.Now().Add(-streamFileTTL)
+	for _, entry := range entries {
+		info, err := entry.Info()
+		if err != nil || !info.Mode().IsRegular() {
+			continue
+		}
+		name := entry.Name()
+		base := strings.TrimSuffix(strings.TrimSuffix(name, ".part"), ".type")
+		if !validBase(base) || (name != base && name != base+".part" && name != base+".type") {
+			continue
+		}
+		if name != base {
+			if protected[base] {
+				continue
+			}
+			if strings.HasSuffix(name, ".part") {
+				if info.ModTime().Before(stale) {
+					_ = os.Remove(filepath.Join(dir, name))
+				}
+			} else if _, err := os.Stat(filepath.Join(dir, base)); os.IsNotExist(err) {
+				_ = os.Remove(filepath.Join(dir, name))
+			}
+			continue
+		}
+		if !protected[name] && info.ModTime().Before(stale) {
+			remove(name)
+			continue
+		}
+		complete = append(complete, diskFile{name, info.ModTime()})
+	}
+	sort.Slice(complete, func(i, j int) bool { return complete[i].modified.Before(complete[j].modified) })
+	remaining := len(complete)
+	for _, file := range complete {
+		if remaining <= 64 {
+			break
+		}
+		if !protected[file.name] {
+			remove(file.name)
+			remaining--
+		}
 	}
 }
 
@@ -724,17 +835,17 @@ func parseContentRangeTotal(header string) (int64, int64, int64, bool) {
 		return 0, 0, 0, false
 	}
 	total, err := strconv.ParseInt(strings.TrimSpace(totalPart), 10, 64)
-	if err != nil {
+	if err != nil || total <= 0 {
 		return 0, 0, 0, false
 	}
 	first, last, found := strings.Cut(rangePart, "-")
 	if !found {
-		return 0, 0, total, true
+		return 0, 0, 0, false
 	}
 	f, err1 := strconv.ParseInt(strings.TrimSpace(first), 10, 64)
 	l, err2 := strconv.ParseInt(strings.TrimSpace(last), 10, 64)
-	if err1 != nil || err2 != nil {
-		return 0, 0, total, true
+	if err1 != nil || err2 != nil || f < 0 || l < f || l >= total {
+		return 0, 0, 0, false
 	}
 	return f, l, total, true
 }

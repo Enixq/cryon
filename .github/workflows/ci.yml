@@ -17,7 +17,7 @@ jobs:
       - name: Setup Go
         uses: actions/setup-go@v5
         with:
-          go-version: '1.26'
+          go-version-file: go.mod
           cache: false
 
       - name: Sync go.sum
@@ -39,6 +39,12 @@ jobs:
         # Live-тесты (YouTube, mpv) в CI не запускаются: они gated по
         # CRYON_YOUTUBE_LIVE_IT / CRYON_AUDIO_IT и требуют сети/бинарей.
         run: go test ./... -count=1
+
+      - name: Check reachable Go vulnerabilities
+        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./internal/...
+
+      - name: Fuzz upstream stream range headers
+        run: go test ./internal/core -run '^$' -fuzz '^FuzzContentRange$' -fuzztime=15s -parallel=2
 
   frontend:
     runs-on: ubuntu-latest
@@ -64,3 +70,117 @@ jobs:
       - name: Test
         working-directory: frontend
         run: npm run test
+
+      - name: Lint
+        working-directory: frontend
+        run: npm run lint
+
+      - name: Check production dependency advisories
+        working-directory: frontend
+        run: npm audit --omit=dev --audit-level=high
+
+  race:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Race detector for portable playback and persistence
+        env:
+          CGO_ENABLED: '1'
+        run: |
+          go mod tidy
+          go test -race ./internal/playback ./internal/store/sqlite ./internal/cloud
+
+  cloud:
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: cryon-quality-ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready --health-interval 5s
+          --health-timeout 5s --health-retries 10
+    env:
+      CRYON_TEST_DATABASE_URL: postgres://postgres:cryon-quality-ci@127.0.0.1:5432/postgres?sslmode=disable
+      CRYON_TEST_PG_BIN: /usr/lib/postgresql/16/bin
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: cloud/go.mod
+      - name: Install PostgreSQL backup tools
+        run: sudo apt-get update && sudo apt-get install -y postgresql-client-16
+      - name: Test Cloud against an isolated database, including backup restore
+        working-directory: cloud
+        run: |
+          go mod tidy
+          go test -race ./... -count=1
+      - name: Check reachable Cloud vulnerabilities
+        working-directory: cloud
+        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+
+  android:
+    runs-on: ubuntu-latest
+    env:
+      CRYON_SEPARATE_TEST_APP: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-36 build-tools;36.0.0 ndk;30.0.16138531'
+      - name: Build production frontend and foreground test fixture
+        run: |
+          cd frontend
+          npm ci
+          npm run build
+          cd ..
+          mkdir -p mobile/dist
+          cp -r frontend/dist/. mobile/dist/
+          node android/prepare-foreground-test.mjs
+      - name: Build native Go library for the emulator
+        working-directory: mobile
+        run: |
+          go mod tidy
+          go install golang.org/x/mobile/cmd/gomobile@v0.0.0-20260908204917-8b95e45f8d3e
+          go install golang.org/x/mobile/cmd/gobind@v0.0.0-20260908204917-8b95e45f8d3e
+          gomobile init
+          mkdir -p ../android/app/libs
+          gomobile bind -target=android/amd64 -androidapi 24 -tags cryonmobile -o ../android/app/libs/cryonmobile.aar .
+      - name: Android lint and APK compilation
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew lintDebug assembleDebug assembleDebugAndroidTest --no-daemon
+      - name: Grant the runner access to KVM
+        run: sudo chown "$(id -u):$(id -g)" /dev/kvm
+      - name: Media3 background and foreground scenarios
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          disable-animations: true
+          script: cd android && ./gradlew connectedDebugAndroidTest --no-daemon
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-quality-reports
+          path: |
+            android/app/build/reports/lint-results-debug.*
+            android/app/build/reports/androidTests

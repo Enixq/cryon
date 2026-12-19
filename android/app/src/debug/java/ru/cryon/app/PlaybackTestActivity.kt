@@ -24,8 +24,15 @@ class PlaybackTestActivity : android.app.Activity() {
     }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Even a native-only test needs a drawn window: Android's launch splash
+        // otherwise never completes and startActivitySync can time out.
+        setContentView(android.widget.FrameLayout(this))
         val base = intent.getStringExtra("testBase") ?: return
         val queue = intent.getStringExtra("testQueue") ?: "[]"
+        loadFixture(base, queue)
+    }
+    fun loadFixture(base: String, queue: String) {
+        releaseWebView()
         val loader = WebViewAssetLoader.Builder().addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(this)).build()
         webView = WebView(this).apply {
             settings.javaScriptEnabled = true
@@ -54,10 +61,24 @@ class PlaybackTestActivity : android.app.Activity() {
         setContentView(webView)
         webView?.loadUrl("https://appassets.androidplatform.net/assets/foreground-test/index.html")
     }
-    override fun onResume() { super.onResume(); if (webView != null) CryonPlaybackService.uiForeground = true }
+    override fun onResume() {
+        super.onResume()
+        if (webView != null) {
+            CryonPlaybackService.uiForeground = true
+            webView?.evaluateJavascript("window.dispatchEvent(new Event('cryon:foreground'))", null)
+        }
+    }
     override fun onPause() { if (webView != null) CryonPlaybackService.uiForeground = false; super.onPause() }
+    fun releaseWebView() {
+        if (webView != null) {
+            unregisterReceiver(receiver)
+            setContentView(android.widget.FrameLayout(this))
+            webView?.destroy()
+            webView = null
+        }
+    }
     override fun onDestroy() {
-        if (webView != null) { unregisterReceiver(receiver); webView?.destroy(); webView = null }
+        releaseWebView()
         super.onDestroy()
     }
 }

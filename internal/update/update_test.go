@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -18,6 +19,9 @@ type transportFunc func(*http.Request) (*http.Response, error)
 func (fn transportFunc) RoundTrip(request *http.Request) (*http.Response, error) { return fn(request) }
 
 func TestSelectReleaseRequiresNewerVersionAndValidAsset(t *testing.T) {
+	previousVersion := Version
+	Version = "v0.2.15"
+	t.Cleanup(func() { Version = previousVersion })
 	var source githubRelease
 	source.TagName = "v0.2.16"
 	source.Assets = append(source.Assets, struct {
@@ -47,6 +51,9 @@ func TestSelectReleaseRequiresNewerVersionAndValidAsset(t *testing.T) {
 }
 
 func TestDownloadVerifiesChecksumAndRemovesInvalidFiles(t *testing.T) {
+	previousVersion := Version
+	Version = "v0.2.15"
+	t.Cleanup(func() { Version = previousVersion })
 	if runtime.GOOS != "windows" || runtime.GOARCH != "amd64" {
 		t.Skip("test uses the Windows release asset")
 	}
@@ -78,5 +85,39 @@ func TestDownloadVerifiesChecksumAndRemovesInvalidFiles(t *testing.T) {
 	entries, err := os.ReadDir(directory)
 	if err != nil || len(entries) != 1 {
 		t.Fatalf("invalid download was not cleaned up: %v, %v", entries, err)
+	}
+}
+
+func TestReleaseAssetNamesMatchPlatformContract(t *testing.T) {
+	previousVersion := Version
+	Version = "v0.2.46"
+	t.Cleanup(func() { Version = previousVersion })
+	for _, tc := range []struct {
+		target string
+		name   string
+		valid  bool
+	}{
+		{"windows-amd64", "Cryon2-v0.2.48-windows-amd64.exe", true},
+		{"android-arm64", "Cryon2-v0.2.48-android-arm64.apk", true},
+		{"windows-amd64", "Cryon2-ux-check.exe", false},
+		{"android-arm64", "cryon-v0.2.48-debug.apk", false},
+		{"windows-amd64", "Cryon2-v0.2.48-windows-installer.exe", false},
+		{"android-arm64", "Cryon2-v0.2.48-windows-amd64.exe", false},
+	} {
+		t.Run(tc.target+"/"+tc.name, func(t *testing.T) {
+			payload := fmt.Sprintf(`{"tag_name":"v0.2.48","assets":[{"name":%q,"browser_download_url":%q,"digest":"sha256:%s","size":1024}]}`,
+				tc.name, "https://github.com/Enixq/cryon/releases/download/v0.2.48/"+tc.name, strings.Repeat("a", 64))
+			var source githubRelease
+			if err := json.Unmarshal([]byte(payload), &source); err != nil {
+				t.Fatal(err)
+			}
+			result, err := selectRelease(source, tc.target)
+			if tc.valid && (err != nil || !result.Available) {
+				t.Fatalf("valid production asset rejected: %+v, %v", result, err)
+			}
+			if !tc.valid && err == nil {
+				t.Fatal("accepted an artifact that cannot be used by this device updater")
+			}
+		})
 	}
 }

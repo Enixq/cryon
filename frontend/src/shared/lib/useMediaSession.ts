@@ -12,7 +12,7 @@
 // keydown-фолбэк по медиа-клавишам (см. ниже).
 
 import { useEffect } from "react";
-import { usePlayerStore } from "../../store/playerStore";
+import { usePlaybackView as usePlayerStore } from "./playbackView";
 import { useTrackCover } from "./useTrackCover";
 import { hasNativeAndroidPlayer } from "./nativeAndroidPlayer";
 import { isWailsRuntime } from "../api/client";
@@ -34,7 +34,9 @@ export function useMediaSession(): void {
     void import("../../../wailsjs/go/main/App").then((app) => {
       if (active) void app.SetTaskbarPlaybackState(isPlaying, Boolean(track)).catch(() => {});
     });
-    return () => { active = false; };
+    return () => {
+      active = false;
+    };
   }, [isPlaying, Boolean(track)]);
 
   useEffect(() => {
@@ -50,7 +52,10 @@ export function useMediaSession(): void {
         else if (command === "previous") state.previous();
       });
     });
-    return () => { active = false; off(); };
+    return () => {
+      active = false;
+      off();
+    };
   }, []);
 
   // Обработчики действий ОС — регистрируем один раз. Внутри читаем актуальный
@@ -101,16 +106,37 @@ export function useMediaSession(): void {
       else if (command === "pause") store.pause();
       else if (command === "next") store.next();
       else if (command === "previous") store.previous();
-      else if (command === "favorite") { const current = store.currentTrack(); if (current) store.toggleLikeWithTrack(current); }
-      else if (command === "radio") store.toggleRadio();
+      else if (command === "favorite") {
+        const current = store.currentTrack();
+        if (current) store.toggleLikeWithTrack(current);
+      } else if (command === "radio") store.toggleRadio();
       else if (command.startsWith("seek:")) store.seek(Number(command.slice(5)) / 1000);
     };
-    return () => { delete target.__cryonNativeMediaCommand; };
+    return () => {
+      delete target.__cryonNativeMediaCommand;
+    };
   }, []);
 
   // Метаданные текущего трека (название, артист, альбом, обложка).
   useEffect(() => {
-    const nativeBridge = (window as Window & { CryonAndroid?: { updateNowPlaying?: (title: string, artist: string, playing: boolean, artworkUrl: string, duration: number, position: number, quality: string, liked: boolean, radio: boolean) => void; clearNowPlaying?: () => void } }).CryonAndroid;
+    const nativeBridge = (
+      window as Window & {
+        CryonAndroid?: {
+          updateNowPlaying?: (
+            title: string,
+            artist: string,
+            playing: boolean,
+            artworkUrl: string,
+            duration: number,
+            position: number,
+            quality: string,
+            liked: boolean,
+            radio: boolean,
+          ) => void;
+          clearNowPlaying?: () => void;
+        };
+      }
+    ).CryonAndroid;
     const nativePlayerOwnsSession = hasNativeAndroidPlayer();
     if (nativePlayerOwnsSession) return;
     if (!track) {
@@ -118,7 +144,18 @@ export function useMediaSession(): void {
       if ("mediaSession" in navigator) navigator.mediaSession.metadata = null;
       return;
     }
-    if (!nativePlayerOwnsSession) nativeBridge?.updateNowPlaying?.(track.title, track.artist, isPlaying, coverUrl ?? "", duration, progress, track.quality ?? "", Boolean(track.liked), radio);
+    if (!nativePlayerOwnsSession)
+      nativeBridge?.updateNowPlaying?.(
+        track.title,
+        track.artist,
+        isPlaying,
+        coverUrl ?? "",
+        duration,
+        progress,
+        track.quality ?? "",
+        Boolean(track.liked),
+        radio,
+      );
     if (!("mediaSession" in navigator) || typeof MediaMetadata === "undefined") return;
     navigator.mediaSession.metadata = new MediaMetadata({
       title: track.title,
@@ -126,19 +163,64 @@ export function useMediaSession(): void {
       album: track.album ?? "",
       artwork: coverUrl ? [{ src: coverUrl }] : [],
     });
-  }, [track?.id, track?.title, track?.artist, track?.album, track?.quality, track?.liked, coverUrl, isPlaying, radio, progress, duration]);
+  }, [
+    track?.id,
+    track?.title,
+    track?.artist,
+    track?.album,
+    track?.quality,
+    track?.liked,
+    coverUrl,
+    isPlaying,
+    radio,
+    progress,
+    duration,
+  ]);
 
   useEffect(() => {
-    const nativeBridge = (window as Window & { CryonAndroid?: { updateNowPlaying?: (title: string, artist: string, playing: boolean, artworkUrl: string, duration: number, position: number, quality: string, liked: boolean, radio: boolean) => void; clearNowPlaying?: () => void } }).CryonAndroid;
+    const nativeBridge = (
+      window as Window & {
+        CryonAndroid?: {
+          updateNowPlaying?: (
+            title: string,
+            artist: string,
+            playing: boolean,
+            artworkUrl: string,
+            duration: number,
+            position: number,
+            quality: string,
+            liked: boolean,
+            radio: boolean,
+          ) => void;
+          clearNowPlaying?: () => void;
+        };
+      }
+    ).CryonAndroid;
     if (!hasNativeAndroidPlayer()) {
-      if (track) nativeBridge?.updateNowPlaying?.(track.title, track.artist, isPlaying, coverUrl ?? "", duration, progress, track.quality ?? "", Boolean(track.liked), radio);
+      if (track)
+        nativeBridge?.updateNowPlaying?.(
+          track.title,
+          track.artist,
+          isPlaying,
+          coverUrl ?? "",
+          duration,
+          progress,
+          track.quality ?? "",
+          Boolean(track.liked),
+          radio,
+        );
       else nativeBridge?.clearNowPlaying?.();
     }
     if (hasNativeAndroidPlayer() || !("mediaSession" in navigator)) return;
     navigator.mediaSession.playbackState = track ? (isPlaying ? "playing" : "paused") : "none";
   }, [isPlaying, track, coverUrl, radio, progress, duration]);
   useEffect(() => {
-    if (hasNativeAndroidPlayer() || !("mediaSession" in navigator) || !("setPositionState" in navigator.mediaSession)) return;
+    if (
+      hasNativeAndroidPlayer() ||
+      !("mediaSession" in navigator) ||
+      !("setPositionState" in navigator.mediaSession)
+    )
+      return;
     const update = () => {
       const s = usePlayerStore.getState();
       const duration = s.effectiveDuration();

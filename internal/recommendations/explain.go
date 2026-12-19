@@ -8,15 +8,21 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 )
 
 const AdventureKey = "recommendations.adventure"
 
 func (e *Engine) Allowed(ctx context.Context, tracks []domain.Track) []domain.Track {
-	t := e.buildTaste(ctx)
+	// An adapter that finishes after cancellation must not touch the request's
+	// store: its owner may already be closing a profile or temporary app.
+	if ctx.Err() != nil {
+		return nil
+	}
+	t := e.CollectionProfile(ctx, time.Now())
 	out := []domain.Track{}
 	for _, track := range tracks {
-		if !t.blockedTracks[trackKey(track)] && !t.blockedArtists[artistKey(track)] {
+		if !t.recordingBlocked(track) && !trackArtistBlocked(track, t.blockedArtists) {
 			out = append(out, track)
 		}
 	}
@@ -89,7 +95,7 @@ func shortReason(reason string) string {
 	return reason
 }
 func (e *Engine) staleTracks(ctx context.Context, key string) []domain.Track {
-	raw, ok := store.PeekCache(context.WithoutCancel(ctx), e.store, key)
+	raw, ok := store.PeekCache(ctx, e.store, key)
 	if !ok {
 		return nil
 	}

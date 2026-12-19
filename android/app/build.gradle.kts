@@ -3,7 +3,7 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
-val releaseVersion = (System.getenv("CRYON_RELEASE_VERSION") ?: "v0.2.15").removePrefix("v")
+val releaseVersion = (System.getenv("CRYON_RELEASE_VERSION") ?: "v0.2.48").removePrefix("v")
 val versionParts = releaseVersion.split(".").map { it.toInt() }
 
 android {
@@ -61,7 +61,7 @@ android {
 
 dependencies {
     // Go-Р±СЌРєРµРЅРґ (gomobile bind): mobile.Start(filesDir) / mobile.Stop()
-    implementation(files("libs/cryonmobile.aar"))
+    implementation(files(providers.gradleProperty("cryonMobileAar").getOrElse("libs/cryonmobile.aar")))
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.appcompat:appcompat:1.7.0")
     implementation("androidx.webkit:webkit:1.12.1")

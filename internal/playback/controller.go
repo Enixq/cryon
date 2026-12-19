@@ -18,6 +18,8 @@ import (
 	"time"
 
 	"Cryon2/internal/logging"
+
+	"github.com/google/uuid"
 )
 
 // Backend — активный движок воспроизведения.
@@ -56,6 +58,7 @@ type Controller struct {
 	trackID   string
 	startedAt time.Time
 	volume    int
+	processGroup childProcessGroup
 	// eqInner — внутренние звенья фильтра эквалайзера (equalizer=...,equalizer=...)
 	// без обёртки lavfi[...] или "" (плоская АЧХ). Хранятся отдельно от
 	// нормализации, чтобы собирать общий граф af из включённых звеньев.
@@ -73,14 +76,17 @@ var errUnavailable = errors.New("mpv недоступен")
 // preferredPath — путь из конфига (env CRYON_MPV_PATH); может быть пустым.
 func New(preferredPath string) *Controller {
 	c := &Controller{
-		state:   "idle",
-		volume:  70,
-		backend: BackendNone,
+		state:        "idle",
+		volume:       70,
+		backend:      BackendNone,
+		processGroup: newChildProcessGroup(),
 	}
 	if p := findMPV(preferredPath); p != "" {
 		c.mpvPath = p
 		c.backend = BackendMPV
-		c.ipcPath = defaultIPCPath()
+		// Independent controllers (including a portable and installed copy)
+		// must never send commands to another mpv instance's pipe/socket.
+		c.ipcPath = defaultIPCPath() + "-" + uuid.NewString()
 		logging.L().Info("mpv найден, локальное воспроизведение доступно", "path", p)
 	} else {
 		logging.L().Info("mpv не найден — воспроизведение через фронтенд (HTML5 audio)")
@@ -113,12 +119,19 @@ func (c *Controller) PlayAt(trackID, streamURL string, positionS float64) error 
 	defer c.mu.Unlock()
 
 	c.stopProcessLocked()
+	// A failed replacement must not leave the previous transport state visible
+	// to the frontend. The old process has already been stopped above, so the
+	// controller is idle until the new process is fully ready.
+	c.state = "idle"
+	c.trackID = ""
 
 	_ = os.Remove(c.ipcPath)
 	args := []string{
 		"--idle=yes",
 		"--no-terminal",
 		"--force-window=no",
+		"--title=Cryon2",
+		"--force-media-title=Cryon2",
 		// keep-open=yes: по достижении конца трека mpv не выходит, а ставит
 		// eof-reached=yes. Так фронтенд надёжно узнаёт об окончании и сам
 		// переходит к следующему треку, а процесс остаётся готов к новому Play.
@@ -135,6 +148,11 @@ func (c *Controller) PlayAt(trackID, streamURL string, positionS float64) error 
 	applyHideWindow(cmd)
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("запуск mpv не удался: %w", err)
+	}
+	if c.processGroup != nil {
+		if err := c.processGroup.Attach(cmd); err != nil {
+			logging.L().Warn("не удалось привязать mpv к жизненному циклу Cryon", "err", err)
+		}
 	}
 
 	if err := waitForIPC(c.ipcPath, 10*time.Second); err != nil {
@@ -333,6 +351,16 @@ func (c *Controller) Status() Status {
 		return st
 	}
 	if c.cmd != nil && c.state != "idle" {
+		// idle-active exists even before a network stream has metadata. An IPC
+		// failure here means the transport is gone, rather than duration/time
+		// being temporarily unavailable. Report it so the UI can recover.
+		idle, err := c.queryBoolLocked("idle-active")
+		if err != nil {
+			logging.L().Warn("не удалось прочитать состояние mpv IPC", "err", err)
+			st.State = "error"
+			st.Message = "Связь с аудиоплеером потеряна"
+			return st
+		}
 		if pos, err := c.queryPositionLocked(); err == nil {
 			st.PositionS = pos
 		}
@@ -342,11 +370,9 @@ func (c *Controller) Status() Status {
 		if eof, err := c.queryEOFLocked(); err == nil {
 			st.EOF = eof
 		}
-		if !st.EOF && time.Since(c.startedAt) > 3*time.Second {
-			if idle, err := c.queryBoolLocked("idle-active"); err == nil && idle {
-				st.State = "error"
-				st.Message = "Плеер не смог открыть аудиопоток"
-			}
+		if !st.EOF && idle && time.Since(c.startedAt) > 3*time.Second {
+			st.State = "error"
+			st.Message = "Плеер не смог открыть аудиопоток"
 		}
 	}
 	return st
@@ -357,6 +383,10 @@ func (c *Controller) Shutdown() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.stopProcessLocked()
+	if c.processGroup != nil {
+		c.processGroup.Close()
+		c.processGroup = nil
+	}
 }
 
 // stopProcessLocked завершает процесс mpv. Вызывается под c.mu.

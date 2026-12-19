@@ -1,0 +1,48 @@
+services:
+  postgres:
+    image: postgres:18
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: cryon
+      POSTGRES_USER: cryon
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+    volumes:
+      - cryon-postgres:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U cryon -d cryon"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+  api:
+    build: .
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL with URL-encoded password}
+      LISTEN_ADDR: :8080
+      CRYON_MAIL_ENABLED: ${CRYON_MAIL_ENABLED:-false}
+      CRYON_SMTP_HOST: ${CRYON_SMTP_HOST:-}
+      CRYON_SMTP_PORT: ${CRYON_SMTP_PORT:-587}
+      CRYON_SMTP_USER: ${CRYON_SMTP_USER:-}
+      CRYON_SMTP_PASSWORD: ${CRYON_SMTP_PASSWORD:-}
+      CRYON_MAIL_FROM: ${CRYON_MAIL_FROM:-}
+    depends_on:
+      postgres:
+        condition: service_healthy
+  tls:
+    image: caddy:2
+    restart: unless-stopped
+    environment:
+      CLOUD_DOMAIN: ${CLOUD_DOMAIN:?Set CLOUD_DOMAIN}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on: [api]
+volumes:
+  cryon-postgres:
+  caddy-data:
+  caddy-config:

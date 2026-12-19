@@ -1,6 +1,7 @@
 import { FormEvent, useState } from "react";
 import { LogIn, UserPlus } from "lucide-react";
 import { LogoMark } from "../shared/ui/Logo";
+import { AccountRecovery, SavedProfiles } from "../shared/ui/AccountAccess";
 import { continueAsGuest, loginAccount, registerAccount } from "../shared/api/client";
 
 type Props = { onAuthenticated: () => void };
@@ -54,12 +55,14 @@ export function AuthPage({ onAuthenticated }: Props) {
           {mode === "login" ? "Вход в приложение" : "Создание аккаунта"}
         </h2>
         <p className="mt-2 text-sm text-white/55">
-          Учётная запись хранится только на этом компьютере.
+          Войдите в Cryon, чтобы синхронизировать избранное между устройствами.
         </p>
+        <SavedProfiles />
         <form className="mt-6 space-y-4" onSubmit={submit}>
           {mode === "register" && (
             <input
               aria-label="Email"
+              autoComplete="email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               type="email"
@@ -70,6 +73,7 @@ export function AuthPage({ onAuthenticated }: Props) {
           )}
           <input
             aria-label="Логин"
+            autoComplete="username"
             value={login}
             onChange={(e) => setLogin(e.target.value)}
             placeholder="Логин"
@@ -81,6 +85,7 @@ export function AuthPage({ onAuthenticated }: Props) {
             aria-label="Пароль"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
+            autoComplete={mode === "login" ? "current-password" : "new-password"}
             type="password"
             placeholder="Пароль (минимум 8 символов)"
             minLength={8}
@@ -100,6 +105,7 @@ export function AuthPage({ onAuthenticated }: Props) {
             {busy ? "Подождите…" : mode === "login" ? "Войти" : "Создать аккаунт"}
           </button>
         </form>
+        {mode === "login" && <AccountRecovery />}
         <button
           disabled={busy}
           onClick={guest}

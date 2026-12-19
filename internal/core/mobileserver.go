@@ -208,7 +208,7 @@ func (a *App) startMobileServer(spa fs.FS) (string, func(), error) {
 	if err != nil {
 		return "", nil, fmt.Errorf("встроенный сервер: не удалось открыть порт: %w", err)
 	}
-	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 15 * time.Second}
+	srv := &http.Server{Handler: localBrowserHandler(ln.Addr().String(), mux), ReadHeaderTimeout: 15 * time.Second}
 	go func() {
 		if err := srv.Serve(ln); err != nil && err != http.ErrServerClosed {
 			logging.L().Error("встроенный сервер остановлен с ошибкой", "err", err)

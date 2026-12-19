@@ -226,7 +226,7 @@ func TestAPIPlaybackPreferencesPersist(t *testing.T) {
 	if err := json.NewDecoder(rec.Body).Decode(&preferences); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
-	if !preferences.PreferLocal || preferences.OfficialOnly || preferences.SourcePriority["yandex"] != 50 {
+	if !preferences.PreferLocal || !preferences.OfficialOnly || preferences.SourcePriority["yandex"] != 50 {
 		t.Fatalf("unexpected preferences: %+v", preferences)
 	}
 }

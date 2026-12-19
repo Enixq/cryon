@@ -17,7 +17,19 @@ permissions:
   contents: write
 
 jobs:
+  validate-release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Require release documentation before building
+        shell: bash
+        run: |
+          [[ "$RELEASE_VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          test -s "docs/releases/${RELEASE_VERSION}-notes.md"
+          test -s "docs/releases/${RELEASE_VERSION}-report.md"
+
   build-windows:
+    needs: validate-release
     runs-on: windows-latest
     steps:
       - name: Checkout
@@ -42,6 +54,17 @@ jobs:
       - name: Install Wails CLI
         run: go install github.com/wailsapp/wails/v2/cmd/wails@latest
 
+      - name: Install NSIS
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}/NSIS/makensis.exe")) {
+            choco install nsis --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { throw "NSIS installation failed" }
+          }
+          $nsisPath = "${env:ProgramFiles(x86)}/NSIS"
+          if (-not (Test-Path "$nsisPath/makensis.exe")) { throw "makensis is unavailable" }
+          Add-Content -Path $env:GITHUB_PATH -Value $nsisPath
+
       - name: Build (exe + NSIS installer)
         run: wails build -nsis -ldflags "-X Cryon2/internal/update.Version=${{ env.RELEASE_VERSION }}"
 
@@ -50,9 +73,8 @@ jobs:
         run: |
           New-Item -ItemType Directory -Path dist -Force
           Copy-Item build/bin/Cryon2.exe "dist/Cryon2-${{ env.RELEASE_VERSION }}-windows-amd64.exe"
-          if (Test-Path build/bin/Cryon2-amd64-installer.exe) {
-            Copy-Item build/bin/Cryon2-amd64-installer.exe "dist/Cryon2-${{ env.RELEASE_VERSION }}-windows-installer.exe"
-          }
+          if (-not (Test-Path build/bin/Cryon2-amd64-installer.exe)) { throw "Windows installer was not produced" }
+          Copy-Item build/bin/Cryon2-amd64-installer.exe "dist/Cryon2-${{ env.RELEASE_VERSION }}-windows-installer.exe"
           Get-ChildItem dist
 
       - name: Upload build artifacts
@@ -62,6 +84,7 @@ jobs:
           path: dist/*
 
   build-android:
+    needs: validate-release
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -174,6 +197,9 @@ jobs:
     needs: [build-windows, build-android]
     runs-on: ubuntu-latest
     steps:
+      - name: Checkout license notices
+        uses: actions/checkout@v4
+
       - name: Download Windows artifacts
         uses: actions/download-artifact@v4
         with:
@@ -186,8 +212,64 @@ jobs:
           name: cryon-android
           path: dist
 
-      - name: Create release
+      - name: Include third-party notices
+        run: cat docs/third-party/NOTICE.md docs/third-party/*-LICENSE > "dist/Cryon2-${RELEASE_VERSION}-NOTICE.txt"
+
+      - name: Require release notes and include implementation report
+        run: |
+          test -s "docs/releases/${RELEASE_VERSION}-notes.md"
+          test -s "docs/releases/${RELEASE_VERSION}-report.md"
+          cp "docs/releases/${RELEASE_VERSION}-report.md" "dist/Cryon2-${RELEASE_VERSION}-REPORT.md"
+
+      - name: Prepare release draft
+        id: prepare-release
         uses: softprops/action-gh-release@v2
         with:
-          generate_release_notes: true
+          body_path: docs/releases/${{ env.RELEASE_VERSION }}-notes.md
+          generate_release_notes: false
+          draft: true
           files: dist/*
+
+      - name: Verify updater assets before publishing
+        uses: actions/github-script@v7
+        env:
+          RELEASE_ID: ${{ steps.prepare-release.outputs.id }}
+        with:
+          script: |
+            const fs = require('fs');
+            const crypto = require('crypto');
+            const version = process.env.RELEASE_VERSION;
+            const releaseId = Number(process.env.RELEASE_ID);
+            if (!Number.isSafeInteger(releaseId) || releaseId <= 0) throw new Error('Missing release draft ID');
+            const required = ['windows-amd64.exe', 'windows-installer.exe', 'android-arm64.apk']
+              .map(platform => `Cryon2-${version}-${platform}`);
+            let release;
+            for (let attempt = 0; attempt < 10; attempt++) {
+              // GitHub's by-tag endpoint does not return drafts, even to their author.
+              ({data: release} = await github.rest.repos.getRelease({...context.repo, release_id: releaseId}));
+              if (release.tag_name !== version) throw new Error('Release ID does not match the requested tag');
+              if (required.every(name => release.assets.some(asset => asset.name === name && /^sha256:[a-f0-9]{64}$/.test(asset.digest || '')))) break;
+              await new Promise(resolve => setTimeout(resolve, 3000));
+            }
+            for (const name of required) {
+              const asset = release.assets.find(asset => asset.name === name);
+              const bytes = fs.readFileSync(`dist/${name}`);
+              const digest = 'sha256:' + crypto.createHash('sha256').update(bytes).digest('hex');
+              const expectedUrl = `https://github.com/${context.repo.owner}/${context.repo.repo}/releases/download/${version}/${name}`;
+              // Draft assets have an untagged-<id> URL until GitHub publishes them.
+              const url = new URL(asset?.browser_download_url || 'https://invalid.example');
+              const draftUrl = release.draft && url.origin === 'https://github.com'
+                && url.pathname.startsWith(`/${context.repo.owner}/${context.repo.repo}/releases/download/untagged-`)
+                && url.pathname.endsWith(`/${name}`) && !url.search && !url.hash;
+              if (!asset || asset.size !== bytes.length || asset.size <= 0 || asset.size > 300 * 1024 * 1024 || asset.digest !== digest || (asset.browser_download_url !== expectedUrl && !draftUrl)) {
+                throw new Error(`Updater verification failed for ${name}; release remains a draft`);
+              }
+            }
+            const {data: published} = await github.rest.repos.updateRelease({...context.repo, release_id: release.id, draft: false, prerelease: false, make_latest: 'true'});
+            for (const name of required) {
+              const expectedUrl = `https://github.com/${context.repo.owner}/${context.repo.repo}/releases/download/${version}/${name}`;
+              if (!published.assets.some(asset => asset.name === name && asset.browser_download_url === expectedUrl)) {
+                await github.rest.repos.updateRelease({...context.repo, release_id: release.id, draft: true});
+                throw new Error(`Published URL does not match updater contract for ${name}`);
+              }
+            }

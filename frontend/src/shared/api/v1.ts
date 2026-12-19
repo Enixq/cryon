@@ -74,11 +74,45 @@ export type PlaybackStatusV1 = {
 };
 
 export type PlaybackPreferencesV1 = {
+  versions?: VersionPreferences;
   preferLocal: boolean;
   preferExplicit: boolean;
   officialOnly: boolean;
   sourcePriority: Record<string, number>;
 };
+
+export type VersionPreferences = {
+  preferOriginal: boolean;
+  explicitPolicy: "allow" | "avoid" | "only";
+  allowRadioEdits: boolean;
+  allowLive: boolean;
+  allowRemix: boolean;
+  allowOtherVariants: boolean;
+};
+export const defaultVersionPreferences: VersionPreferences = {
+  preferOriginal: true,
+  explicitPolicy: "allow",
+  allowRadioEdits: false,
+  allowLive: true,
+  allowRemix: true,
+  allowOtherVariants: true,
+};
+export type MusicSourcePolicy = {
+  discovery: Record<string, boolean>;
+  playback: Record<string, boolean>;
+  sources: { id: string; ready: boolean; functions: string[]; limitation?: string }[];
+};
+export function musicSourcesV1(): Promise<MusicSourcePolicy> {
+  return request<MusicSourcePolicy>("/v1/music/sources");
+}
+export function setMusicSourcesV1(
+  value: Pick<MusicSourcePolicy, "discovery" | "playback">,
+): Promise<MusicSourcePolicy> {
+  return request<MusicSourcePolicy>("/v1/music/sources", {
+    method: "POST",
+    body: JSON.stringify(value),
+  });
+}
 
 export function apiV1BaseUrl(): string {
   if (typeof window === "undefined") return "";
@@ -110,7 +144,11 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return response.json() as Promise<T>;
 }
 
-export async function searchV1(query: string, service?: string, signal?: AbortSignal): Promise<Track[]> {
+export async function searchV1(
+  query: string,
+  service?: string,
+  signal?: AbortSignal,
+): Promise<Track[]> {
   const params = new URLSearchParams({ q: query });
   if (service && service !== "all") params.set("service", service);
   const response = await request<SearchResponse>(`/v1/search?${params}`, { signal });

@@ -31,22 +31,31 @@ const (
 // Track — единый доменный трек. JSON-теги совпадают с фронтендом,
 // чтобы Wails-биндинги отдавали данные без дополнительного маппинга.
 type Track struct {
-	ForcedSource         bool         `json:"forcedSource,omitempty"`
-	RecommendationReason string       `json:"recommendationReason,omitempty"`
-	FromCache            bool         `json:"fromCache,omitempty"`
-	ID                   string       `json:"id"`
-	Service              ServiceID    `json:"service"`
-	Title                string       `json:"title"`
-	Artists              []string     `json:"artists"`
-	Album                string       `json:"album,omitempty"`
-	ReleaseDate          string       `json:"releaseDate,omitempty"`
-	Genre                string       `json:"genre,omitempty"`
-	DurationMs           int          `json:"durationMs,omitempty"`
-	PlayCount            int          `json:"playCount,omitempty"`
-	Quality              string       `json:"quality,omitempty"`
-	ArtworkURL           string       `json:"artworkUrl,omitempty"`
-	ExternalURL          string       `json:"externalUrl,omitempty"`
-	PlayableKind         PlayableKind `json:"playableKind"`
+	VersionInfo          VersionInfo          `json:"versionInfo,omitempty"`
+	DiscoverySources     []string             `json:"discoverySources,omitempty"`
+	PlaybackReason       string               `json:"playbackReason,omitempty"`
+	Alternatives         []VersionAlternative `json:"alternatives,omitempty"`
+	RecommendationID     string               `json:"recommendationId,omitempty"`
+	DJSessionID          string               `json:"djSessionId,omitempty"`
+	DJPlanID             string               `json:"djPlanId,omitempty"`
+	ForcedSource         bool                 `json:"forcedSource,omitempty"`
+	RecommendationReason string               `json:"recommendationReason,omitempty"`
+	FromCache            bool                 `json:"fromCache,omitempty"`
+	ID                   string               `json:"id"`
+	Service              ServiceID            `json:"service"`
+	Title                string               `json:"title"`
+	Artists              []string             `json:"artists"`
+	Album                string               `json:"album,omitempty"`
+	ReleaseDate          string               `json:"releaseDate,omitempty"`
+	Genre                string               `json:"genre,omitempty"`
+	Tags                 []string             `json:"tags,omitempty"`
+	ISRC                 string               `json:"isrc,omitempty"`
+	DurationMs           int                  `json:"durationMs,omitempty"`
+	PlayCount            int                  `json:"playCount,omitempty"`
+	Quality              string               `json:"quality,omitempty"`
+	ArtworkURL           string               `json:"artworkUrl,omitempty"`
+	ExternalURL          string               `json:"externalUrl,omitempty"`
+	PlayableKind         PlayableKind         `json:"playableKind"`
 }
 
 // MusicService — единый контракт адаптера источника.
@@ -86,17 +95,20 @@ type ArtistReleaser interface {
 // recommendation and playlist layers. Source-specific audio stays in
 // PlaybackCandidate records.
 type CanonicalTrack struct {
-	ID                 string    `json:"id"`
-	Title              string    `json:"title"`
-	NormalizedTitle    string    `json:"normalizedTitle"`
-	Artist             string    `json:"artist"`
-	NormalizedArtist   string    `json:"normalizedArtist"`
-	Album              string    `json:"album,omitempty"`
-	DurationMs         int       `json:"durationMs,omitempty"`
-	ArtworkURL         string    `json:"artworkUrl,omitempty"`
-	Explicit           bool      `json:"explicit"`
-	IdentityConfidence float64   `json:"identityConfidence"`
-	MetadataSource     ServiceID `json:"metadataSource"`
+	WorkID             string      `json:"workId"`
+	VersionInfo        VersionInfo `json:"versionInfo"`
+	ID                 string      `json:"id"`
+	Title              string      `json:"title"`
+	NormalizedTitle    string      `json:"normalizedTitle"`
+	Artist             string      `json:"artist"`
+	NormalizedArtist   string      `json:"normalizedArtist"`
+	Album              string      `json:"album,omitempty"`
+	ISRC               string      `json:"isrc,omitempty"`
+	DurationMs         int         `json:"durationMs,omitempty"`
+	ArtworkURL         string      `json:"artworkUrl,omitempty"`
+	Explicit           bool        `json:"explicit"`
+	IdentityConfidence float64     `json:"identityConfidence"`
+	MetadataSource     ServiceID   `json:"metadataSource"`
 }
 
 // VersionKind describes a recording variant so the resolver can avoid choosing
@@ -104,16 +116,63 @@ type CanonicalTrack struct {
 type VersionKind string
 
 const (
-	VersionUnknown  VersionKind = "unknown"
-	VersionOriginal VersionKind = "original"
-	VersionLive     VersionKind = "live"
-	VersionCover    VersionKind = "cover"
-	VersionRemaster VersionKind = "remaster"
-	VersionClean    VersionKind = "clean"
+	VersionUnknown      VersionKind = "unknown"
+	VersionOriginal     VersionKind = "original"
+	VersionLive         VersionKind = "live"
+	VersionCover        VersionKind = "cover"
+	VersionRemaster     VersionKind = "remaster"
+	VersionClean        VersionKind = "clean"
+	VersionRemix        VersionKind = "remix"
+	VersionAcoustic     VersionKind = "acoustic"
+	VersionExplicit     VersionKind = "explicit"
+	VersionCensored     VersionKind = "censored_edit"
+	VersionRadioEdit    VersionKind = "radio_edit"
+	VersionUncensored   VersionKind = "uncensored"
+	VersionInstrumental VersionKind = "instrumental"
+	VersionSpedUp       VersionKind = "sped_up"
+	VersionSlowed       VersionKind = "slowed"
+	VersionOther        VersionKind = "other"
 )
+
+// Content rating is independent of the recording's version. Explicit is never
+// evidence that a recording is the original master.
+type ContentRating string
+
+const (
+	ContentUnknown  ContentRating = "unknown"
+	ContentExplicit ContentRating = "explicit"
+	ContentClean    ContentRating = "clean"
+)
+
+type VersionInfo struct {
+	Kind          VersionKind   `json:"kind"`
+	ContentRating ContentRating `json:"contentRating"`
+	Source        ServiceID     `json:"source,omitempty"`
+	Confidence    float64       `json:"confidence"`
+	Evidence      string        `json:"evidence,omitempty"`
+}
+
+// A flat summary avoids recursive Track payloads and never contains stream URLs.
+type VersionAlternative struct {
+	ID           string      `json:"id"`
+	Service      ServiceID   `json:"service"`
+	Title        string      `json:"title"`
+	Artists      []string    `json:"artists"`
+	Album        string      `json:"album,omitempty"`
+	ReleaseDate  string      `json:"releaseDate,omitempty"`
+	ISRC         string      `json:"isrc,omitempty"`
+	DurationMs   int         `json:"durationMs,omitempty"`
+	VersionInfo  VersionInfo `json:"versionInfo"`
+	Availability string      `json:"availability"`
+	Reason       string      `json:"reason,omitempty"`
+}
 
 // PlaybackCandidate binds one playable source item to a CanonicalTrack.
 type PlaybackCandidate struct {
+	CheckedAt          string      `json:"checkedAt,omitempty"`
+	CheckElapsedMS     int64       `json:"checkElapsedMs,omitempty"`
+	AvailabilityState  string      `json:"availabilityState,omitempty"`
+	RejectionReason    string      `json:"rejectionReason,omitempty"`
 	ID                 string      `json:"id"`
 	CanonicalTrackID   string      `json:"canonicalTrackId"`
 	Track              Track       `json:"track"`

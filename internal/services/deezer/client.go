@@ -42,8 +42,17 @@ type Client struct {
 
 // New создаёт бесключевой клиент Deezer.
 func New() *Client {
+	return NewWithHTTPClient(&http.Client{Timeout: 12 * time.Second})
+}
+
+// NewWithHTTPClient supports caller-owned transports and deterministic source
+// integration tests. A nil client uses the normal bounded HTTP client.
+func NewWithHTTPClient(client *http.Client) *Client {
+	if client == nil {
+		client = &http.Client{Timeout: 12 * time.Second}
+	}
 	return &Client{
-		httpClient: &http.Client{Timeout: 12 * time.Second},
+		httpClient: client,
 		baseURL:    apiBase,
 	}
 }
@@ -60,9 +69,11 @@ func (c *Client) Available() bool {
 // выводим из позиции (верхние — ближе), чтобы движок взвешивал кандидатов так же,
 // как по Last.fm-полю match.
 type Artist struct {
-	ID    int64
-	Name  string
-	Match float64
+	ID      int64
+	Name    string
+	Match   float64
+	Picture string
+	URL     string
 }
 
 // Track — трек из топа артиста или чарта. Match — та же синтетическая близость
@@ -138,8 +149,10 @@ func (c *Client) searchArtistID(ctx context.Context, name string) (int64, bool, 
 func (c *Client) relatedArtists(ctx context.Context, id int64, limit int) ([]Artist, error) {
 	var payload struct {
 		Data []struct {
-			ID   int64  `json:"id"`
-			Name string `json:"name"`
+			ID      int64  `json:"id"`
+			Name    string `json:"name"`
+			Picture string `json:"picture_medium"`
+			URL     string `json:"link"`
 		} `json:"data"`
 		Error *deezerError `json:"error"`
 	}
@@ -158,7 +171,7 @@ func (c *Client) relatedArtists(ctx context.Context, id int64, limit int) ([]Art
 		if name == "" {
 			continue
 		}
-		out = append(out, Artist{ID: a.ID, Name: name, Match: rankMatch(i, n)})
+		out = append(out, Artist{ID: a.ID, Name: name, Match: rankMatch(i, n), Picture: a.Picture, URL: a.URL})
 	}
 	return out, nil
 }

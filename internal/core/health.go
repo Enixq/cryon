@@ -156,6 +156,8 @@ func (a *App) startHealthChecks(ctx context.Context) {
 // обновляет их live-статус. Локальную библиотеку (не сеть) и заведомо
 // отключённые источники не трогаем.
 func (a *App) runHealthChecks(ctx context.Context) {
+	release := GuardProfileOperation(a)
+	defer release()
 	levels := a.configLevels()
 	var wg sync.WaitGroup
 	for id, svc := range a.registry {

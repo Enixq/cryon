@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"Cryon2/internal/domain"
+	"Cryon2/internal/recommendations"
 	"Cryon2/internal/store"
 	"Cryon2/internal/update"
 )
@@ -22,6 +23,12 @@ import (
 // migrate endpoint by endpoint without changing the current Wails frontend.
 func (a *App) APIHandler() http.Handler {
 	mux := http.NewServeMux()
+	mux.HandleFunc("/v1/universe/artist", a.handleUniverse)
+	mux.HandleFunc("/v1/listening/", a.handleListening)
+	mux.HandleFunc("/v1/library/smart", a.handleSmartCollections)
+	mux.HandleFunc("/v1/library/smart/preview", a.handleSmartCollections)
+	mux.HandleFunc("/v1/intelligence/", a.handleIntelligence)
+	mux.HandleFunc("/v1/intelligence/flow", a.handleIntelligenceFlow)
 	mux.HandleFunc("/v1/system/health", a.handleAPIHealth)
 	mux.HandleFunc("/v1/system/update", a.handleAPIUpdate)
 	mux.HandleFunc("/v1/events", a.handleAPIEvents)
@@ -30,6 +37,7 @@ func (a *App) APIHandler() http.Handler {
 	mux.HandleFunc("/v1/devices/discover", a.handleAPIDeviceDiscover)
 	mux.HandleFunc("/v1/devices/state", a.handleAPIDeviceState)
 	mux.HandleFunc("/v1/sources", a.handleAPISources)
+	mux.HandleFunc("/v1/music/sources", a.handleMusicSources)
 	mux.HandleFunc("/v1/accounts/vk/login", a.handleVKWebLogin)
 	mux.HandleFunc("/v1/accounts/vk/session", a.handleVKWebSession)
 	mux.HandleFunc("/v1/vk/stream", a.handleVKWebStream)
@@ -43,6 +51,7 @@ func (a *App) APIHandler() http.Handler {
 	mux.HandleFunc("/v1/catalog/playlists/", a.handleAPICatalogPlaylistTracks)
 	mux.HandleFunc("/v1/recommendations", a.handleAPIRecommendations)
 	mux.HandleFunc("/v1/recommendations/", a.handleAPIRecommendationByKind)
+	mux.HandleFunc("/v1/recommendations/interactions", a.handleRecommendationInteraction)
 	mux.HandleFunc("/v1/library/favorites", a.handleAPIFavorites)
 	mux.HandleFunc("/v1/library/collections", a.handleAPISavedCollections)
 	mux.HandleFunc("/v1/library/export", a.handleAPIAudioExport)
@@ -50,6 +59,7 @@ func (a *App) APIHandler() http.Handler {
 	mux.HandleFunc("/v1/library/downloads/file", a.handleAPIDownloadFile)
 	mux.HandleFunc("/v1/library/downloads/artwork", a.handleAPIDownloadFile)
 	mux.HandleFunc("/v1/library/feedback", a.handleAPILibraryFeedback)
+	mux.HandleFunc("/v1/recommendations/block-artist", a.handleAPIRecommendationBlock)
 	mux.HandleFunc("/v1/library/history", a.handleAPIHistory)
 	mux.HandleFunc("/v1/library/local/tracks", a.handleAPILocalTracks)
 	mux.HandleFunc("/v1/library/local/cover", func(w http.ResponseWriter, r *http.Request) {
@@ -70,12 +80,19 @@ func (a *App) APIHandler() http.Handler {
 	mux.HandleFunc("/v1/jobs", a.handleAPIJobs)
 	mux.HandleFunc("/v1/imports/spotify", a.handleAPISpotifyImport)
 	mux.HandleFunc("/v1/playback/status", a.handleAPIPlaybackStatus)
+	mux.HandleFunc("/v1/playback/session", a.handleAPIPlaybackSession)
 	mux.HandleFunc("/v1/playback/preferences", a.handleAPIPlaybackPreferences)
 	mux.HandleFunc("/v1/playback/resolve", a.handleAPIPlaybackResolve)
 	mux.HandleFunc("/v1/playback/fallback", a.handleAPIPlaybackFallback)
 	mux.HandleFunc("/v1/playback/", a.handleAPIPlaybackCommand)
 	mux.HandleFunc("/v1/jobs/", a.handleAPIJobByID)
-	return mux
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/events" {
+			release := GuardProfileOperation(a)
+			defer release()
+		}
+		mux.ServeHTTP(w, r)
+	})
 }
 
 type apiError struct {
@@ -386,12 +403,12 @@ func (a *App) handleAPIRecommendations(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusMethodNotAllowed, "требуется GET")
 		return
 	}
-	tracks, err := a.ListRecommendations(apiLimit(r, 20))
+	tracks, err := a.listRecommendationsContext(r.Context(), apiLimit(r, 20))
 	if err != nil {
 		writeAPIAppError(w, err)
 		return
 	}
-	writeAPITracks(w, a.cachedRecommendationResult(r.Context(), "personal", tracks, apiLimit(r, 20)))
+	writeAPITracks(w, tracks)
 }
 
 func (a *App) handleAPIRecommendationByKind(w http.ResponseWriter, r *http.Request) {
@@ -406,6 +423,22 @@ func (a *App) handleAPIRecommendationByKind(w http.ResponseWriter, r *http.Reque
 		err    error
 	)
 	switch kind {
+	case "diagnostics":
+		if r.Method != http.MethodGet {
+			writeAPIError(w, 405, "требуется GET")
+			return
+		}
+		if a.reco == nil {
+			writeAPIError(w, 503, "рекомендации недоступны")
+			return
+		}
+		d, ok := a.reco.CollectionDiagnostic(r.Context(), recommendations.CollectionKind(r.URL.Query().Get("kind")))
+		if !ok {
+			writeAPIError(w, 404, "диагностика ещё не сформирована")
+			return
+		}
+		writeAPIJSON(w, 200, d)
+		return
 	case "compare":
 		if r.Method != http.MethodGet {
 			writeAPIError(w, 405, "требуется GET")
@@ -429,19 +462,19 @@ func (a *App) handleAPIRecommendationByKind(w http.ResponseWriter, r *http.Reque
 			writeAPIError(w, http.StatusMethodNotAllowed, "требуется GET")
 			return
 		}
-		tracks, err = a.ListDailyMix(limit)
+		tracks, err = a.listAutoMixContext(r.Context(), "daily", limit)
 	case "weekly-discoveries":
 		if r.Method != http.MethodGet {
 			writeAPIError(w, http.StatusMethodNotAllowed, "требуется GET")
 			return
 		}
-		tracks, err = a.ListWeeklyDiscoveries(limit)
+		tracks, err = a.listAutoMixContext(r.Context(), "weekly", limit)
 	case "new-releases":
 		if r.Method != http.MethodGet {
 			writeAPIError(w, http.StatusMethodNotAllowed, "требуется GET")
 			return
 		}
-		tracks, err = a.ListNewReleases(limit)
+		tracks, err = a.generateNewReleasesContext(r.Context(), limit)
 	case "related":
 		if r.Method != http.MethodPost {
 			writeAPIError(w, http.StatusMethodNotAllowed, "требуется POST")
@@ -476,7 +509,7 @@ func (a *App) handleAPIRecommendationByKind(w http.ResponseWriter, r *http.Reque
 		writeAPITracks(w, a.reco.Allowed(r.Context(), tracks))
 		return
 	}
-	writeAPITracks(w, a.cachedRecommendationResult(r.Context(), kind, tracks, limit))
+	writeAPITracks(w, tracks)
 }
 
 // Native notification actions use the same durable feedback and library as UI.
@@ -509,22 +542,7 @@ func (a *App) handleAPILibraryFeedback(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusBadRequest, "некорректная оценка")
 		return
 	}
-	if req.Score == 1 {
-		if err := a.AddFavorite(req.Track); err != nil {
-			writeAPIAppError(w, err)
-			return
-		}
-	} else {
-		if err := a.RemoveFavorite(string(req.Track.Service), req.Track.ID); err != nil {
-			writeAPIAppError(w, err)
-			return
-		}
-	}
-	artist := strings.Join(req.Track.Artists, ", ")
-	if len(req.Track.Artists) > 0 {
-		artist = req.Track.Artists[0]
-	}
-	state, err := a.SetRecoFeedback(artist, req.Track.Title, req.Score)
+	state, err := a.rateRecommendationContext(r.Context(), req.Track, req.Score)
 	if err != nil {
 		writeAPIAppError(w, err)
 		return
@@ -585,13 +603,30 @@ func (a *App) handleAPIHistory(w http.ResponseWriter, r *http.Request) {
 		}
 		writeAPIJSON(w, http.StatusOK, history)
 	case http.MethodPost:
-		var req apiPlaylistTrackRequest
+		var req struct {
+			Track domain.Track          `json:"track"`
+			Event *store.ListeningEvent `json:"event,omitempty"`
+		}
 		if err := decodeAPIJSON(w, r, &req); err != nil {
 			return
 		}
 		if err := validateAPITrack(req.Track); err != nil {
 			writeAPIError(w, http.StatusBadRequest, err.Error())
 			return
+		}
+		// Native clients used this legacy endpoint before the durable listening
+		// journal existed. Accept the envelope idempotently so an upgraded
+		// client can interoperate with older fixtures and installations without
+		// creating a second history row.
+		if req.Event != nil && req.Event.ID != "" {
+			if listening, ok := a.store.(store.ListeningStore); ok {
+				if err := listening.RecordListening(r.Context(), *req.Event); err != nil {
+					writeAPIAppError(w, err)
+					return
+				}
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
 		}
 		if err := a.AddHistory(req.Track); err != nil {
 			writeAPIAppError(w, err)

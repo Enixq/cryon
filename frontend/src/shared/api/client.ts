@@ -5,6 +5,9 @@
 import type { SourceId, Track } from "../types";
 import type { ArtistPage } from "../types";
 import { mapArtistInfo, mapTrack, mapTracks, splitTrackId, toBackendTrack } from "./mappers";
+import { switchBrowserProfile } from "../lib/profileSession";
+import { stopLocalPlayback } from "../lib/localPlayback";
+import { configureNativeAndroidConnect } from "../lib/nativeAndroidPlayer";
 import * as App from "../../../wailsjs/go/main/App";
 import { tracks as mockTracks } from "../../mocks/data";
 import {
@@ -52,7 +55,12 @@ export async function discoverDevices() {
   return discoverDevicesV1();
 }
 
-export interface LocalAccount { id: string; login: string; email: string; isGuest: boolean; }
+export interface LocalAccount {
+  id: string;
+  login: string;
+  email: string;
+  isGuest: boolean;
+}
 
 // Состояние web fallback нужно не только для витрины: оно позволяет проверять
 // пользовательские сценарии (включая плейлисты) без запущенного Wails backend.
@@ -93,16 +101,65 @@ function saveMockHistory(entries: HistoryEntryDto[]): void {
 export async function currentAccount(): Promise<LocalAccount | null> {
   if (!isWailsRuntime()) return { id: "dev", login: "Разработчик", email: "", isGuest: true };
   const result = await App.CurrentAccount();
-  return result ? { id: result.id, login: result.login, email: result.email, isGuest: result.isGuest } : null;
+  return result?.id
+    ? { id: result.id, login: result.login, email: result.email, isGuest: result.isGuest }
+    : null;
 }
-export async function registerAccount(login: string, email: string, password: string): Promise<LocalAccount> { return App.RegisterAccount(login, email, password) as Promise<LocalAccount>; }
-export async function loginAccount(login: string, password: string): Promise<LocalAccount> { return App.LoginAccount(login, password) as Promise<LocalAccount>; }
-export async function continueAsGuest(): Promise<LocalAccount> { return App.ContinueAsGuest() as Promise<LocalAccount>; }
-export async function logoutAccount(): Promise<void> { if (isWailsRuntime()) await App.LogoutAccount(); }
+async function authenticateAccount(action: () => Promise<LocalAccount>): Promise<LocalAccount> {
+  configureNativeAndroidConnect({ enabled: false });
+  await stopLocalPlayback();
+  const previous = await App.CloudActiveProfile();
+  let account: LocalAccount;
+  try {
+    account = await action();
+  } catch (error) {
+    const message = String(error);
+    if (message.includes("HTTP 401")) throw new Error("Неверный логин или пароль");
+    if (message.includes("HTTP 409")) throw new Error("Этот логин или email уже используется");
+    if (message.includes("HTTP 429"))
+      throw new Error("Слишком много попыток. Повторите через минуту");
+    throw new Error("Не удалось войти в Cryon. Проверьте подключение и повторите попытку");
+  }
+  const next = await App.CloudActiveProfile();
+  switchBrowserProfile(previous.id, next.id);
+  return account;
+}
+export async function registerAccount(
+  login: string,
+  email: string,
+  password: string,
+): Promise<LocalAccount> {
+  return authenticateAccount(() => App.RegisterAccount(login, email, password));
+}
+export async function loginAccount(login: string, password: string): Promise<LocalAccount> {
+  return authenticateAccount(() => App.LoginAccount(login, password));
+}
+export async function continueAsGuest(): Promise<LocalAccount> {
+  configureNativeAndroidConnect({ enabled: false });
+  await stopLocalPlayback();
+  const previous = await App.CloudActiveProfile();
+  const account = await App.ContinueAsGuest();
+  const next = await App.CloudActiveProfile();
+  switchBrowserProfile(previous.id, next.id);
+  return account;
+}
+export async function logoutAccount(): Promise<void> {
+  configureNativeAndroidConnect({ enabled: false });
+  await stopLocalPlayback();
+  if (isWailsRuntime()) {
+    const previous = await App.CloudActiveProfile();
+    await App.LogoutAccount();
+    const next = await App.CloudActiveProfile();
+    switchBrowserProfile(previous.id, next.id);
+  }
+}
 
 /** Запущены ли мы внутри Wails (есть мост window.go). */
 export function isWailsRuntime(): boolean {
-  return typeof window !== "undefined" && Boolean((window as Window & { go?: { main?: { App?: unknown } } }).go?.main?.App);
+  return (
+    typeof window !== "undefined" &&
+    Boolean((window as Window & { go?: { main?: { App?: unknown } } }).go?.main?.App)
+  );
 }
 
 // --- Мок-фолбэк для веб-разработки ---
@@ -118,7 +175,11 @@ function mockSearch(query: string): Track[] {
 // --- Публичное API ---
 
 /** Поиск по одному источнику. */
-export async function search(source: string, query: string, signal?: AbortSignal): Promise<Track[]> {
+export async function search(
+  source: string,
+  query: string,
+  signal?: AbortSignal,
+): Promise<Track[]> {
   if (!isWailsRuntime()) {
     return mockSearch(query).filter((t) => t.source === source);
   }
@@ -140,7 +201,9 @@ export async function searchAll(query: string): Promise<Track[]> {
 /** Поиск только в выбранных источниках; пустой список означает «везде». */
 export async function searchInSources(query: string, sources: SourceId[]): Promise<Track[]> {
   if (!isWailsRuntime()) {
-    return mockSearch(query).filter((track) => sources.length === 0 || sources.includes(track.source));
+    return mockSearch(query).filter(
+      (track) => sources.length === 0 || sources.includes(track.source),
+    );
   }
   if (hasApiV1Runtime() && sources.length <= 1) return searchV1(query, sources[0]);
   return mapTracks(await App.SearchInSources(query, sources));
@@ -253,7 +316,8 @@ export async function listFavorites(): Promise<Track[]> {
   if (!isWailsRuntime()) {
     return mockTracks.filter((t) => t.liked).map((track) => ({ ...track, liked: true }));
   }
-  if (hasApiV1Runtime()) return (await favoriteTracksV1()).map((track) => ({ ...track, liked: true }));
+  if (hasApiV1Runtime())
+    return (await favoriteTracksV1()).map((track) => ({ ...track, liked: true }));
   const result = await App.ListFavorites();
   return mapTracks(result).map((track) => ({ ...track, liked: true }));
 }
@@ -274,14 +338,23 @@ export async function importFavorites(source: SourceId): Promise<FavoritesImport
 }
 
 /** Импорт liked songs из официальной локальной выгрузки Spotify, без OAuth. */
-export async function previewSpotifyLibraryExport(): Promise<{ path: string; tracks: Track[] } | null> {
+export async function previewSpotifyLibraryExport(): Promise<{
+  path: string;
+  tracks: Track[];
+} | null> {
   if (!isWailsRuntime()) return null;
   const path = await App.PickSpotifyLibraryExport();
   return path ? { path, tracks: mapTracks(await App.PreviewSpotifyLibraryExport(path)) } : null;
 }
 
-export async function importSpotifyLibraryExport(selection: { path: string; trackIds: string[] }): Promise<FavoritesImportResult> {
-  return App.ImportSelectedSpotifyLibraryExport(selection.path, selection.trackIds.map((id) => splitTrackId(id).rawId));
+export async function importSpotifyLibraryExport(selection: {
+  path: string;
+  trackIds: string[];
+}): Promise<FavoritesImportResult> {
+  return App.ImportSelectedSpotifyLibraryExport(
+    selection.path,
+    selection.trackIds.map((id) => splitTrackId(id).rawId),
+  );
 }
 
 /** Открыть браузер и начать OAuth-вход Spotify (Authorization Code + PKCE). */
@@ -299,13 +372,9 @@ export async function startSpotifyLogin(): Promise<void> {
  * пусто — HomePage тогда использует клиентский derive.
  */
 export async function listRecommendations(limit = 20): Promise<Track[]> {
+  if (hasApiV1Runtime()) return recommendationsV1(limit);
   if (!isWailsRuntime()) return [];
-  try {
-    if (hasApiV1Runtime()) return await recommendationsV1(limit);
-    return mapTracks(await App.ListRecommendations(limit));
-  } catch {
-    return [];
-  }
+  return mapTracks(await App.ListRecommendations(limit));
 }
 
 /**
@@ -402,12 +471,26 @@ export async function setRecoFeedback(
   return (await App.SetRecoFeedback(artist, title, score)) ?? {};
 }
 
+export async function rateRecommendation(track: Track, score: number): Promise<RecoFeedbackMap> {
+  if (hasApiV1Runtime())
+    return request<RecoFeedbackMap>("/v1/library/feedback", {
+      method: "POST",
+      body: JSON.stringify({ track: toBackendTrack(track), score }),
+    });
+  if (isWailsRuntime()) return (await App.RateRecommendation(toBackendTrack(track), score)) ?? {};
+  return setRecoFeedback(track.primaryArtist || track.artist, track.title, score);
+}
+
 /**
  * Треки, похожие на seed — основа умной очереди (радио). Когда очередь
  * заканчивается и включён режим радио, плеер дозаполняет её этими треками.
  * В вебе без Wails возвращает пусто.
  */
-export async function listRelatedTracks(seed: Track, limit = 15, exclude: Track[] = []): Promise<Track[]> {
+export async function listRelatedTracks(
+  seed: Track,
+  limit = 15,
+  exclude: Track[] = [],
+): Promise<Track[]> {
   if (!isWailsRuntime()) return [];
   try {
     if (hasApiV1Runtime()) return await relatedTracksV1(seed, limit, exclude);
@@ -419,24 +502,16 @@ export async function listRelatedTracks(seed: Track, limit = 15, exclude: Track[
 
 /** Автоподборка «Микс дня»: стабильна в течение суток, обновляется каждый день. */
 export async function listDailyMix(limit = 20): Promise<Track[]> {
+  if (hasApiV1Runtime()) return dailyMixV1(limit);
   if (!isWailsRuntime()) return [];
-  try {
-    if (hasApiV1Runtime()) return await dailyMixV1(limit);
-    return mapTracks(await App.ListDailyMix(limit));
-  } catch {
-    return [];
-  }
+  return mapTracks(await App.ListDailyMix(limit));
 }
 
 /** Автоподборка «Открытия недели»: стабильна в течение недели, обновляется раз в неделю. */
 export async function listWeeklyDiscoveries(limit = 20): Promise<Track[]> {
+  if (hasApiV1Runtime()) return weeklyDiscoveriesV1(limit);
   if (!isWailsRuntime()) return [];
-  try {
-    if (hasApiV1Runtime()) return await weeklyDiscoveriesV1(limit);
-    return mapTracks(await App.ListWeeklyDiscoveries(limit));
-  } catch {
-    return [];
-  }
+  return mapTracks(await App.ListWeeklyDiscoveries(limit));
 }
 
 /**
@@ -445,13 +520,9 @@ export async function listWeeklyDiscoveries(limit = 20): Promise<Track[]> {
  * пустой список.
  */
 export async function listNewReleases(limit = 40): Promise<Track[]> {
+  if (hasApiV1Runtime()) return newReleasesV1(limit);
   if (!isWailsRuntime()) return [];
-  try {
-    if (hasApiV1Runtime()) return await newReleasesV1(limit);
-    return mapTracks(await App.ListNewReleases(limit));
-  } catch {
-    return [];
-  }
+  return mapTracks(await App.ListNewReleases(limit));
 }
 
 /** Избранное: удаление по составному id. */
@@ -502,7 +573,8 @@ export async function listLocalFolders(): Promise<string[]> {
 /** Открыть системный диалог выбора папки. Пусто — отменено. */
 export async function scanDeviceMusic(): Promise<string> {
   if (typeof window === "undefined") return "";
-  const bridge = (window as Window & { CryonAndroid?: { scanDeviceMusic?: () => string } }).CryonAndroid;
+  const bridge = (window as Window & { CryonAndroid?: { scanDeviceMusic?: () => string } })
+    .CryonAndroid;
   return bridge?.scanDeviceMusic?.() ?? "";
 }
 
@@ -513,7 +585,8 @@ export async function pickMusicFolder(): Promise<string> {
   // «мертва»: httpBridge глушит любые App.Pick* в "" (нет нативных диалогов у
   // встроенного сервера), поэтому App.PickMusicFolder() всегда отдавал пустую
   // строку.
-  const android = (window as unknown as { CryonAndroid?: { pickMusicFolder?: () => void } }).CryonAndroid;
+  const android = (window as unknown as { CryonAndroid?: { pickMusicFolder?: () => void } })
+    .CryonAndroid;
   if (android && typeof android.pickMusicFolder === "function") {
     return new Promise<string>((resolve) => {
       const w = window as unknown as { __cryonFolderPickerResolve?: (path: string) => void };
@@ -568,7 +641,10 @@ export async function enqueueLocalLibraryRescan(): Promise<BackgroundJob | null>
 /** Обложка локального трека как data-URL (пусто, если нет). */
 export async function getLocalCover(compositeId: string): Promise<string> {
   const { rawId } = splitTrackId(compositeId);
-  if (hasApiV1Runtime()) return (await request<{ cover: string }>(`/v1/library/local/cover?id=${encodeURIComponent(rawId)}`)).cover;
+  if (hasApiV1Runtime())
+    return (
+      await request<{ cover: string }>(`/v1/library/local/cover?id=${encodeURIComponent(rawId)}`)
+    ).cover;
   if (!isWailsRuntime()) return "";
   try {
     return await App.GetLocalCover(rawId);
@@ -595,9 +671,11 @@ export async function getSetting(key: string): Promise<string> {
 export async function setSetting(key: string, value: string): Promise<void> {
   if (!isWailsRuntime()) {
     localStorage.setItem(`cryon.setting.${key}`, value);
+    if (key === "reco.engine") window.dispatchEvent(new Event("cryon:recommendation-engine-changed"));
     return;
   }
   await App.SetSetting(key, value);
+  if (key === "reco.engine") window.dispatchEvent(new Event("cryon:recommendation-engine-changed"));
 }
 
 // --- Yandex Music: токен ---
@@ -650,10 +728,38 @@ export interface AccountConnectionDto {
 export async function listAccountConnections(): Promise<AccountConnectionDto[]> {
   if (!isWailsRuntime()) {
     return [
-      { service: "yandex", name: "Yandex Music", oauthConfigured: true, accountConnected: false, canImportLibrary: false, setupHint: "Вставьте OAuth-токен в разделе Yandex Music." },
-      { service: "spotify", name: "Spotify", oauthConfigured: false, accountConnected: false, canImportLibrary: false, setupHint: "Укажите Client ID OAuth-приложения." },
-      { service: "youtube", name: "YouTube Music", oauthConfigured: false, accountConnected: false, canImportLibrary: false, setupHint: "Укажите Client ID типа Desktop app." },
-      { service: "soundcloud", name: "SoundCloud", oauthConfigured: false, accountConnected: false, canImportLibrary: false, setupHint: "Для личной медиатеки требуется одобренное OAuth-приложение." },
+      {
+        service: "yandex",
+        name: "Yandex Music",
+        oauthConfigured: true,
+        accountConnected: false,
+        canImportLibrary: false,
+        setupHint: "Вставьте OAuth-токен в разделе Yandex Music.",
+      },
+      {
+        service: "spotify",
+        name: "Spotify",
+        oauthConfigured: false,
+        accountConnected: false,
+        canImportLibrary: false,
+        setupHint: "Укажите Client ID OAuth-приложения.",
+      },
+      {
+        service: "youtube",
+        name: "YouTube Music",
+        oauthConfigured: false,
+        accountConnected: false,
+        canImportLibrary: false,
+        setupHint: "Укажите Client ID типа Desktop app.",
+      },
+      {
+        service: "soundcloud",
+        name: "SoundCloud",
+        oauthConfigured: false,
+        accountConnected: false,
+        canImportLibrary: false,
+        setupHint: "Для личной медиатеки требуется одобренное OAuth-приложение.",
+      },
     ];
   }
   return App.ListAccountConnections() as Promise<AccountConnectionDto[]>;
@@ -679,10 +785,7 @@ export async function setOAuthApplicationConfig(
  * официальный Web API и доступен «Радар новинок»; пустые значения возвращают
  * адаптер к веб-поиску. Ключи выдаёт панель разработчика Spotify.
  */
-export async function setSpotifyCredentials(
-  clientID: string,
-  clientSecret: string,
-): Promise<void> {
+export async function setSpotifyCredentials(clientID: string, clientSecret: string): Promise<void> {
   if (!isWailsRuntime()) {
     localStorage.setItem("cryon.spotify.clientID", clientID);
     localStorage.setItem("cryon.spotify.clientSecret", clientSecret);
@@ -753,14 +856,26 @@ export async function youtubeConnected(): Promise<boolean> {
   }
 }
 
-/** Подписка на успешный вход в Yandex. Возвращает функцию отписки. */
-export function onYandexConnected(handler: () => void): () => void {
+function onWailsEvent(eventName: string, handler: () => void): () => void {
   if (!isWailsRuntime()) return () => {};
+  let active = true;
   let off = () => {};
   void import("../../../wailsjs/runtime/runtime").then(({ EventsOn }) => {
-    off = EventsOn("yandex:connected", handler);
+    if (!active) return;
+    off = EventsOn(eventName, () => {
+      if (active) handler();
+    });
+    if (!active) off();
   });
-  return () => off();
+  return () => {
+    active = false;
+    off();
+  };
+}
+
+/** Подписка на успешный вход в Yandex. Возвращает функцию отписки. */
+export function onYandexConnected(handler: () => void): () => void {
+  return onWailsEvent("yandex:connected", handler);
 }
 
 /**
@@ -769,42 +884,27 @@ export function onYandexConnected(handler: () => void): () => void {
  * а не после перезапуска. Возвращает функцию отписки.
  */
 export function onLastFMChanged(handler: () => void): () => void {
-  if (!isWailsRuntime()) return () => {};
-  let off = () => {};
-  void import("../../../wailsjs/runtime/runtime").then(({ EventsOn }) => {
-    off = EventsOn("lastfm:changed", handler);
-  });
-  return () => off();
+  return onWailsEvent("lastfm:changed", handler);
 }
 
 /** Подписка на изменение реального статуса источников. */
 export function onSourceStatusChanged(handler: () => void): () => void {
-  if (!isWailsRuntime()) return () => {};
-  let off = () => {};
-  void import("../../../wailsjs/runtime/runtime").then(({ EventsOn }) => {
-    off = EventsOn("source:status-changed", handler);
-  });
-  return () => off();
+  return onWailsEvent("source:status-changed", handler);
 }
 
 /** Подписка на изменение списка избранного. */
 export function onFavoritesChanged(handler: () => void): () => void {
-  if (!isWailsRuntime()) return () => {};
-  let off = () => {};
-  void import("../../../wailsjs/runtime/runtime").then(({ EventsOn }) => {
-    off = EventsOn("favorites:changed", handler);
-  });
-  return () => off();
+  return onWailsEvent("favorites:changed", handler);
+}
+
+/** Подписка на изменения локальных пользовательских плейлистов. */
+export function onPlaylistsChanged(handler: () => void): () => void {
+  return onWailsEvent("playlists:changed", handler);
 }
 
 /** Подписка на изменение списка оповещений (backend пишет в SQLite и эмитит). */
 export function onNotificationsChanged(handler: () => void): () => void {
-  if (!isWailsRuntime()) return () => {};
-  let off = () => {};
-  void import("../../../wailsjs/runtime/runtime").then(({ EventsOn }) => {
-    off = EventsOn("notifications:changed", handler);
-  });
-  return () => off();
+  return onWailsEvent("notifications:changed", handler);
 }
 
 /**
@@ -813,12 +913,12 @@ export function onNotificationsChanged(handler: () => void): () => void {
  * после истечения TTL готовой подборки на backend.
  */
 export function onRecoChanged(handler: () => void): () => void {
-  if (!isWailsRuntime()) return () => {};
-  let off = () => {};
-  void import("../../../wailsjs/runtime/runtime").then(({ EventsOn }) => {
-    off = EventsOn("reco:changed", handler);
-  });
-  return () => off();
+  return onWailsEvent("reco:changed", handler);
+}
+
+/** Подписка на смену активного рекомендательного движка. */
+export function onRecommendationEngineChanged(handler: () => void): () => void {
+  return onWailsEvent("recommendations:engine-changed", handler);
 }
 
 /** Реальный статус подключения источников для боковой панели. */
@@ -857,7 +957,10 @@ export async function listSourceStatus(): Promise<SourceStatusDto[]> {
         id: r.id as SourceId,
         connected,
         level: normalizeLevel((r as { level?: unknown }).level, connected),
-        error: typeof (r as unknown as { error?: unknown }).error === "string" ? (r as unknown as { error: string }).error : undefined,
+        error:
+          typeof (r as unknown as { error?: unknown }).error === "string"
+            ? (r as unknown as { error: string }).error
+            : undefined,
       };
     });
   } catch {
@@ -916,7 +1019,8 @@ export async function addHistory(track: Track): Promise<void> {
 
 /** История прослушивания: список записей (свежие сверху). */
 export async function listHistory(): Promise<HistoryEntryDto[]> {
-  if (!isWailsRuntime()) return readMockHistory().map((entry) => ({ ...entry, track: { ...entry.track } }));
+  if (!isWailsRuntime())
+    return readMockHistory().map((entry) => ({ ...entry, track: { ...entry.track } }));
   if (hasApiV1Runtime()) {
     const rows = await listHistoryV1();
     return rows.map((row) => ({
@@ -1033,7 +1137,10 @@ export interface RemotePlaylistDto {
   externalUrl?: string;
 }
 
-export async function searchRemotePlaylists(query: string, source: Track["source"]): Promise<RemotePlaylistDto[]> {
+export async function searchRemotePlaylists(
+  query: string,
+  source: Track["source"],
+): Promise<RemotePlaylistDto[]> {
   if (!isWailsRuntime() || !hasApiV1Runtime()) return [];
   const rows = await searchRemotePlaylistsV1(query, source);
   return rows.map((row) => ({
@@ -1074,7 +1181,11 @@ function mapPlaylistV1(p: PlaylistV1): UserPlaylistDto {
 
 /** Список пользовательских плейлистов. */
 export async function listPlaylists(): Promise<UserPlaylistDto[]> {
-  if (!isWailsRuntime()) return mockUserPlaylists.map((playlist) => ({ ...playlist, coverUrls: [...playlist.coverUrls] }));
+  if (!isWailsRuntime())
+    return mockUserPlaylists.map((playlist) => ({
+      ...playlist,
+      coverUrls: [...playlist.coverUrls],
+    }));
   if (hasApiV1Runtime()) return (await listPlaylistsV1()).map(mapPlaylistV1);
   const rows = await App.ListPlaylists();
   if (!Array.isArray(rows)) return [];
@@ -1144,10 +1255,7 @@ export async function listPlaylistTracks(playlistId: string): Promise<Track[]> {
 }
 
 /** Добавить трек в плейлист. */
-export async function addTrackToPlaylist(
-  playlistId: string,
-  track: Track,
-): Promise<void> {
+export async function addTrackToPlaylist(playlistId: string, track: Track): Promise<void> {
   if (!isWailsRuntime()) {
     const tracks = mockPlaylistTracks.get(playlistId) ?? [];
     if (!tracks.some((item) => item.id === track.id)) {
@@ -1157,7 +1265,9 @@ export async function addTrackToPlaylist(
           ? {
               ...playlist,
               trackCount: tracks.length + 1,
-              coverUrls: track.coverUrl ? [track.coverUrl, ...playlist.coverUrls].slice(0, 4) : playlist.coverUrls,
+              coverUrls: track.coverUrl
+                ? [track.coverUrl, ...playlist.coverUrls].slice(0, 4)
+                : playlist.coverUrls,
             }
           : playlist,
       );
@@ -1225,7 +1335,11 @@ export async function playerBackendAvailable(): Promise<boolean> {
   }
 }
 
-export async function playerPlay(compositeId: string, streamUrl: string, positionS = 0): Promise<void> {
+export async function playerPlay(
+  compositeId: string,
+  streamUrl: string,
+  positionS = 0,
+): Promise<void> {
   if (!isWailsRuntime()) return;
   if (hasApiV1Runtime()) {
     try {
@@ -1328,6 +1442,7 @@ export async function playerSetNormalize(enabled: boolean): Promise<void> {
  * не удалось (например, mpv завершился по достижении конца трека).
  */
 export async function playerStatus(): Promise<{
+  trackId?: string;
   state: string;
   positionS: number;
   durationS: number;
@@ -1339,6 +1454,7 @@ export async function playerStatus(): Promise<{
     try {
       const status = await playbackStatusV1();
       return {
+        trackId: status.trackId,
         state: status.state,
         positionS: status.positionS,
         durationS: status.durationS,
@@ -1352,6 +1468,7 @@ export async function playerStatus(): Promise<{
   try {
     const status = await App.PlayerStatus();
     return {
+      trackId: status?.trackId,
       state: status?.state ?? "idle",
       positionS: status?.positionS ?? 0,
       durationS: status?.durationS ?? 0,

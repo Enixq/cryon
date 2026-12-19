@@ -1,9 +1,9 @@
-import { Home, Library, LayoutGrid, Search, User } from "lucide-react";
+import { Home, Library, Search } from "lucide-react";
 import { NavLink } from "react-router-dom";
 import { cn } from "../shared/lib/cn";
 
 /**
- * Нижняя навигация из 5 пунктов — мобильный аналог боковой панели
+ * Нижняя навигация из трёх основных разделов — мобильный аналог боковой панели
  * ([Sidebar](Sidebar.tsx)). Показывается только на телефонной ширине
  * (см. ветку isPhone в [AppLayout](AppLayout.tsx)). Активный пункт
  * подсвечивается «таблеткой» и акцентом текущей обложки (var(--app-accent)),
@@ -12,9 +12,7 @@ import { cn } from "../shared/lib/cn";
 const items = [
   { to: "/", label: "Главная", icon: Home, end: true },
   { to: "/search", label: "Поиск", icon: Search },
-  { to: "/library", label: "Библиотека", icon: Library },
-  { to: "/services", label: "Сервисы", icon: LayoutGrid },
-  { to: "/settings", label: "Профиль", icon: User },
+  { to: "/library", label: "Моя музыка", icon: Library },
 ];
 
 export function BottomNav() {
@@ -36,7 +34,10 @@ export function BottomNav() {
             {({ isActive }) => (
               <>
                 <span
-                  className={cn("grid h-8 w-14 place-items-center rounded-full transition-colors", isActive && "animate-nav-pop")}
+                  className={cn(
+                    "grid h-8 w-14 place-items-center rounded-full transition-colors",
+                    isActive && "animate-nav-pop",
+                  )}
                   style={
                     isActive
                       ? {

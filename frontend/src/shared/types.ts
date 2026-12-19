@@ -7,6 +7,13 @@ export type AccentColor =
   "violet" | "cyan" | "pink" | "orange" | "rose" | "amber" | "slate" | "emerald";
 
 export interface Track {
+  versionInfo?: VersionInfo;
+  discoverySources?: string[];
+  playbackReason?: string;
+  alternatives?: VersionAlternative[];
+  djSessionId?: string;
+  flowSessionId?: string;
+  djPlanId?: string;
   forcedSource?: boolean;
   recommendationReason?: string;
   fromCache?: boolean;
@@ -19,6 +26,9 @@ export interface Track {
   album?: string;
   releaseDate?: string;
   genre?: string;
+  recommendationId?: string;
+  tags?: string[];
+  isrc?: string;
   source: SourceId;
   /** Длительность трека в секундах. */
   duration: number;
@@ -38,6 +48,27 @@ export interface Track {
   /** Ссылка на трек во внешнем сервисе (для external_only). */
   externalUrl?: string;
 }
+
+export type VersionInfo = {
+  kind: string;
+  contentRating: string;
+  source?: string;
+  confidence: number;
+  evidence?: string;
+};
+export type VersionAlternative = {
+  id: string;
+  service: SourceId;
+  title: string;
+  artists: string[];
+  album?: string;
+  releaseDate?: string;
+  isrc?: string;
+  durationMs?: number;
+  versionInfo: VersionInfo;
+  availability: string;
+  reason?: string;
+};
 
 export interface Playlist {
   id: string;

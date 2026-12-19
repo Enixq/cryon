@@ -65,3 +65,7 @@ android/build/
 *.tmp
 *.temp
 frontend/.playwright-cli/
+
+# Local Cloud credentials and PostgreSQL test cluster
+/cloud/.env
+/build/cloud-pg-test/

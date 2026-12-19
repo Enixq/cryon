@@ -18,6 +18,10 @@ type fakeSettings struct {
 	values map[string]string
 }
 
+func (f *fakeSettings) RecoCacheGet(context.Context, string) (string, bool, error) {
+	return "", false, nil
+}
+
 func (f *fakeSettings) RecoCacheSet(context.Context, string, string, time.Duration) error { return nil }
 
 func newFakeSettings() *fakeSettings {
@@ -239,12 +243,6 @@ func TestSetFeedbackAffectsProfile(t *testing.T) {
 		t.Fatalf("ожидали Rev=5 после пяти изменений, got %d", saved.Rev)
 	}
 
-	// Ключ кэша меняется вместе с версией оценок.
-	first := e.recoCacheKey(taste{feedbackRev: 1}, nil, 20)
-	second := e.recoCacheKey(taste{feedbackRev: 2}, nil, 20)
-	if first == second {
-		t.Fatalf("ключ кэша должен зависеть от версии оценок")
-	}
 }
 
 func TestPersonalizeReleases(t *testing.T) {

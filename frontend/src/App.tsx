@@ -38,6 +38,11 @@ const SmartPlaylistPage = lazy(() => import("./pages/SmartPlaylistPage"));
 const SavedCollectionPage = lazy(() => import("./pages/SavedCollectionPage"));
 const GenrePage = lazy(() => import("./pages/GenrePage"));
 const ArtistPage = lazy(() => import("./pages/ArtistPage"));
+const StatsPage = lazy(() => import("./pages/StatsPage"));
+const CollectionsPage = lazy(() => import("./pages/CollectionsPage"));
+const IntelligencePage = lazy(() => import("./pages/IntelligencePage"));
+const UniversePage = lazy(() => import("./pages/UniversePage"));
+const ProfilePage = lazy(() => import("./pages/ProfilePage"));
 
 function RouteLoading() {
   return <div className="min-h-[50vh]" aria-busy="true" />;
@@ -58,6 +63,13 @@ function App() {
           }
         }
         const account = await currentAccount();
+        if (account && hasApiV1Runtime()) {
+          const response = await fetch(apiV1BaseUrl() + "/v1/listening/profile");
+          if (response.ok) {
+            const profile = (await response.json()) as { id: string };
+            localStorage.setItem("cryon.activeProfile", profile.id);
+          }
+        }
         setAuthenticated(Boolean(account));
       } catch (error) {
         setStartupError(error instanceof Error ? error.message : "Не удалось запустить Cryon");
@@ -65,6 +77,11 @@ function App() {
         setReady(true);
       }
     })();
+  }, []);
+  useEffect(() => {
+    const openLogin = () => setAuthenticated(false);
+    window.addEventListener("cryon:account-login", openLogin);
+    return () => window.removeEventListener("cryon:account-login", openLogin);
   }, []);
   if (!ready) return <div className="min-h-screen bg-[#090b14]" />;
   if (startupError)
@@ -79,7 +96,7 @@ function App() {
         </div>
       </main>
     );
-  if (!authenticated) return <AuthPage onAuthenticated={() => setAuthenticated(true)} />;
+  if (!authenticated) return <AuthPage onAuthenticated={() => window.location.reload()} />;
   return (
     <Suspense fallback={<RouteLoading />}>
       <Routes>
@@ -94,12 +111,17 @@ function App() {
           <Route path="/local" element={<LocalMusicPage />} />
           <Route path="/favorites" element={<FavoritesPage />} />
           <Route path="/history" element={<HistoryPage />} />
+          <Route path="/stats" element={<StatsPage />} />
+          <Route path="/collections" element={<CollectionsPage />} />
+          <Route path="/intelligence" element={<IntelligencePage />} />
+          <Route path="/universe" element={<UniversePage />} />
+          <Route path="/profile" element={<ProfilePage />} />
           <Route path="/collection/:kind" element={<CollectionPage />} />
           <Route path="/smart/:id" element={<SmartPlaylistPage />} />
           <Route path="/saved/:id" element={<SavedCollectionPage />} />
           <Route path="/genre/:slug" element={<GenrePage />} />
           <Route path="/artist/:name" element={<ArtistPage />} />
-          <Route path="/services" element={<ServicesPage />} />
+          <Route path="/services" element={<Navigate to="/settings?section=sources" replace />} />
           <Route path="/settings" element={<SettingsPage />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Route>

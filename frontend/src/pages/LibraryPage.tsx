@@ -4,20 +4,20 @@ import { useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { useTrackListPlayer } from "../store/playerStore";
 import { TrackRow } from "../shared/ui/TrackRow";
-import { PlaylistCard } from "../shared/ui/PlaylistCard";
 import { Cover } from "../shared/ui/Cover";
 import { PageHeader } from "../shared/ui/PageHeader";
 import { TabBar, type TabItem } from "../shared/ui/TabBar";
 import { ArtistLink } from "../shared/ui/ArtistLink";
 import { useTrackCover } from "../shared/lib/useTrackCover";
 import { pluralWithCount } from "../shared/lib/format";
-import { listLocalTracks, listFavorites, listPlaylists } from "../shared/api/client";
+import { listLocalTracks, listFavorites } from "../shared/api/client";
 import { listSavedCollections } from "../shared/api/collections";
 import { CollectionCard } from "../shared/ui/CollectionCard";
 import { ReceiveTrackButton } from "../shared/ui/ReceiveTrackButton";
+import { ListeningNavigation } from "../shared/ui/ListeningNavigation";
 import type { Track } from "../shared/types";
 
-type Tab = "tracks" | "albums" | "artists" | "playlists";
+type Tab = "tracks" | "albums" | "artists" | "favorites";
 
 /**
  * Обложка по треку-образцу: использует хук useTrackCover, чтобы подгрузить
@@ -85,17 +85,11 @@ export function LibraryPage() {
     queryFn: listFavorites,
   });
 
-  const { data: playlists = [] } = useQuery({
-    queryKey: ["playlists"],
-    queryFn: listPlaylists,
-  });
-
   const { data: saved = [] } = useQuery({
     queryKey: ["savedCollections"],
     queryFn: listSavedCollections,
   });
   const savedAlbums = saved.filter((item) => item.kind === "album");
-  const savedPlaylists = saved.filter((item) => item.kind === "playlist");
 
   // Объединяем локальные треки и избранное, дедуп по id.
   const allTracks = useMemo(() => {
@@ -145,7 +139,7 @@ export function LibraryPage() {
     { id: "tracks", label: "Треки", count: allTracks.length },
     { id: "albums", label: "Альбомы", count: unsavedAlbums.length + savedAlbums.length },
     { id: "artists", label: "Исполнители", count: artistsMap.size },
-    { id: "playlists", label: "Плейлисты", count: playlists.length + savedPlaylists.length },
+    { id: "favorites", label: "Избранное", count: favorites.length },
   ];
 
   const handleAddFolder = () => navigate("/settings");
@@ -153,7 +147,8 @@ export function LibraryPage() {
   return (
     <div className="flex flex-col gap-6 py-2">
       <PageHeader
-        title="Библиотека"
+        title="Моя музыка"
+        subtitle="Коллекция треков, альбомов и исполнителей"
         icon={LibraryIcon}
         actions={
           <button
@@ -171,6 +166,7 @@ export function LibraryPage() {
       />
 
       {/* Вкладки — подчёркнутая полоса со счётчиками (как на макете). */}
+      <ListeningNavigation />
       <ReceiveTrackButton />
       <TabBar tabs={tabs} active={tab} onChange={setTab} />
 
@@ -196,6 +192,32 @@ export function LibraryPage() {
                 <p className="mt-2">
                   Нет треков. Добавьте папку с музыкой или перейдите в «Локальную музыку».
                 </p>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Избранное — отдельное представление той же коллекции, без дублирования страницы. */}
+      {tab === "favorites" && (
+        <div className="flex flex-col">
+          {favorites.length > 0 ? (
+            favorites.map((track, i) => (
+              <TrackRow
+                key={track.id}
+                track={track}
+                index={i}
+                active={activeTrackId === track.id}
+                playing={isPlaying}
+                onPlay={(t) => playTrack(t, favorites)}
+                showAlbum
+              />
+            ))
+          ) : (
+            <div className="grid place-items-center rounded-2xl border border-white/8 bg-white/5 py-20 text-center text-slate-400">
+              <div>
+                <LibraryIcon size={40} className="mx-auto mb-3 opacity-40" />
+                <p className="mt-2">В избранном пока нет треков.</p>
               </div>
             </div>
           )}
@@ -294,29 +316,6 @@ export function LibraryPage() {
         </div>
       )}
 
-      {/* Плейлисты */}
-      {tab === "playlists" && (
-        <div className="grid grid-cols-2 gap-4 sm:grid-cols-4 sm:gap-5 xl:grid-cols-5">
-          {savedPlaylists.map((item) => (
-            <CollectionCard
-              key={item.id}
-              title={item.title}
-              subtitle={`${item.tracks.length} треков`}
-              cover={item.artworkUrl}
-              source={item.service}
-              onOpen={() => navigate(`/saved/${encodeURIComponent(item.id)}`)}
-            />
-          ))}
-          {playlists.map((p) => (
-            <PlaylistCard key={p.id} playlist={p} onOpen={() => navigate(`/playlists/${p.id}`)} />
-          ))}
-          {playlists.length === 0 && savedPlaylists.length === 0 && (
-            <div className="col-span-full grid place-items-center py-12 text-center text-slate-400">
-              <p>Создайте первый плейлист.</p>
-            </div>
-          )}
-        </div>
-      )}
     </div>
   );
 }

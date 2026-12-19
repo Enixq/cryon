@@ -48,8 +48,16 @@ open class NativePlaybackBridge(private val context: Context) {
     fun nativeGetState(): String = CryonPlaybackService.latestState
 
     @JavascriptInterface
+    fun nativeGetSession(profile: String): String = context.getSharedPreferences("player-session-$profile", Context.MODE_PRIVATE).getString("snapshot", "") ?: ""
+
+    @JavascriptInterface
     fun nativeConfigureSync(json: String) {
         CryonPlaybackService.command(context, CryonPlaybackService.ACTION_SYNC) { putExtra(CryonPlaybackService.EXTRA_QUEUE, json) }
+    }
+
+    @JavascriptInterface
+    fun nativeConfigureConnect(json: String) {
+        if (json.length <= 4096) CryonPlaybackService.command(context, CryonPlaybackService.ACTION_CLOUD_CONNECT) { putExtra(CryonPlaybackService.EXTRA_QUEUE, json) }
     }
 
     @JavascriptInterface

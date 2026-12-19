@@ -8,7 +8,7 @@ import prettier from "eslint-config-prettier";
 // Flat config для ESLint 9. Prettier подключён последним, чтобы отключить
 // правила форматирования, конфликтующие с Prettier.
 export default tseslint.config(
-  { ignores: ["dist", "node_modules", "wailsjs"] },
+  { ignores: ["dist", "node_modules", "wailsjs", "android", "output"] },
   {
     extends: [js.configs.recommended, ...tseslint.configs.recommended],
     files: ["**/*.{ts,tsx}"],

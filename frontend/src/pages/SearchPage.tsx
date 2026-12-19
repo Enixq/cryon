@@ -12,6 +12,7 @@ import { PlaylistCard } from "../shared/ui/PlaylistCard";
 import { Cover } from "../shared/ui/Cover";
 import { GenreCard } from "../shared/ui/GenreCard";
 import { PageHeader } from "../shared/ui/PageHeader";
+import { ReceiveTrackButton } from "../shared/ui/ReceiveTrackButton";
 import { TabBar, type TabItem } from "../shared/ui/TabBar";
 import { ArtistLink } from "../shared/ui/ArtistLink";
 import { cn } from "../shared/lib/cn";
@@ -301,7 +302,10 @@ export function SearchPage() {
   return (
     <div className="flex flex-col gap-6 py-2">
       <div>
-        <PageHeader title="Поиск" icon={SearchIcon} />
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <PageHeader title="Поиск" icon={SearchIcon} />
+          <ReceiveTrackButton />
+        </div>
 
         {/* Рабочее поле ввода: привязано к тому же searchQuery, что и строка
             сверху (App.SearchAll). Раньше здесь была статичная подсказка. */}
