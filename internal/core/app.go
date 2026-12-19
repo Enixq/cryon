@@ -29,10 +29,13 @@ import (
 	"Cryon2/internal/recommendations"
 	"Cryon2/internal/services"
 	"Cryon2/internal/services/audiofetcher"
+	"Cryon2/internal/services/audiomuse"
 	"Cryon2/internal/services/deezer"
 	"Cryon2/internal/services/lastfm"
+	"Cryon2/internal/services/listenbrainz"
 	"Cryon2/internal/services/local"
 	"Cryon2/internal/services/lyrics"
+	"Cryon2/internal/services/musicbrainz"
 	"Cryon2/internal/services/soundcloud"
 	"Cryon2/internal/services/spotify"
 	"Cryon2/internal/services/vkweb"
@@ -133,6 +136,7 @@ type App struct {
 	store               store.Store
 	reco                *recommendations.Engine
 	lyrics              *lyrics.Client
+	audioMuse           *audiomuse.Client
 	mu                  sync.Mutex
 	eventsMu            sync.Mutex
 	statusMu            sync.RWMutex
@@ -174,6 +178,7 @@ func NewApp() *App {
 	}
 	app.platform = newEventMirroringHost(app.platform, app.events)
 	app.lyrics = lyrics.New()
+	app.audioMuse = audiomuse.New(cfg.AudioMuseURL, cfg.AudioMuseToken, cfg.AudioMuseFeaturesPath, cfg.AudioMuseSimilarPath)
 	app.oauth = newOAuthCoordinator(app)
 	st, err := app.openProfiles()
 	if err != nil {
@@ -188,6 +193,10 @@ func NewApp() *App {
 	app.reco = recommendations.New(app.store, lastfm.New(cfg.LastFMAPIKey), deezer.New(), func(ctx context.Context, query string) ([]domain.Track, error) {
 		return app.searchInSourcesContext(ctx, query, nil)
 	})
+	app.reco.SetListenBrainz(listenbrainz.New(cfg.ListenBrainzURL))
+	mb := musicbrainz.New(cfg.MusicBrainzURL, cfg.MusicBrainzUserAgent)
+	app.reco.SetMusicBrainz(mb)
+	app.reco.SetMusicBrainzAutoEnrich(cfg.MusicBrainzAutoEnrich)
 	app.reco.SetTrackSimilarity(func(ctx context.Context, seed domain.Track) ([]domain.Track, error) {
 		if service, ok := app.registry[domain.ServiceYandex].(*yandex.Service); ok {
 			return service.SimilarTracks(ctx, seed)

@@ -45,20 +45,24 @@ func migrateTrackMetadata(ctx context.Context, tx *sql.Tx) error {
 }
 
 type trackMetadata struct {
-	VersionInfo      domain.VersionInfo          `json:"versionInfo,omitempty"`
-	DiscoverySources []string                    `json:"discoverySources,omitempty"`
-	PlaybackReason   string                      `json:"playbackReason,omitempty"`
-	Alternatives     []domain.VersionAlternative `json:"alternatives,omitempty"`
-	Genre            string                      `json:"genre,omitempty"`
-	Tags             []string                    `json:"tags,omitempty"`
-	ISRC             string                      `json:"isrc,omitempty"`
-	ReleaseDate      string                      `json:"releaseDate,omitempty"`
-	PlayCount        int                         `json:"playCount,omitempty"`
-	Quality          string                      `json:"quality,omitempty"`
+	VersionInfo                  domain.VersionInfo          `json:"versionInfo,omitempty"`
+	DiscoverySources             []string                    `json:"discoverySources,omitempty"`
+	PlaybackReason               string                      `json:"playbackReason,omitempty"`
+	Alternatives                 []domain.VersionAlternative `json:"alternatives,omitempty"`
+	Genre                        string                      `json:"genre,omitempty"`
+	Tags                         []string                    `json:"tags,omitempty"`
+	ISRC                         string                      `json:"isrc,omitempty"`
+	ReleaseDate                  string                      `json:"releaseDate,omitempty"`
+	PlayCount                    int                         `json:"playCount,omitempty"`
+	Quality                      string                      `json:"quality,omitempty"`
+	SourceTitle                  string                      `json:"sourceTitle,omitempty"`
+	DisplayTitle                 string                      `json:"displayTitle,omitempty"`
+	TitleNormalizationSource     string                      `json:"titleNormalizationSource,omitempty"`
+	TitleNormalizationConfidence float64                     `json:"titleNormalizationConfidence,omitempty"`
 }
 
 func metadataJSON(t domain.Track) string {
-	data, _ := json.Marshal(trackMetadata{Genre: t.Genre, Tags: t.Tags, ISRC: t.ISRC, ReleaseDate: t.ReleaseDate, PlayCount: t.PlayCount, Quality: t.Quality, VersionInfo: t.VersionInfo, DiscoverySources: t.DiscoverySources, PlaybackReason: t.PlaybackReason, Alternatives: t.Alternatives})
+	data, _ := json.Marshal(trackMetadata{Genre: t.Genre, Tags: t.Tags, ISRC: t.ISRC, ReleaseDate: t.ReleaseDate, PlayCount: t.PlayCount, Quality: t.Quality, SourceTitle: t.SourceTitle, DisplayTitle: t.DisplayTitle, TitleNormalizationSource: t.TitleNormalizationSource, TitleNormalizationConfidence: t.TitleNormalizationConfidence, VersionInfo: t.VersionInfo, DiscoverySources: t.DiscoverySources, PlaybackReason: t.PlaybackReason, Alternatives: t.Alternatives})
 	return string(data)
 }
 func applyTrackMetadata(t *domain.Track, raw string) {
@@ -68,4 +72,5 @@ func applyTrackMetadata(t *domain.Track, raw string) {
 	}
 	t.Genre, t.Tags, t.ISRC, t.ReleaseDate, t.PlayCount, t.Quality = m.Genre, m.Tags, m.ISRC, m.ReleaseDate, m.PlayCount, m.Quality
 	t.VersionInfo, t.DiscoverySources, t.PlaybackReason, t.Alternatives = m.VersionInfo, m.DiscoverySources, m.PlaybackReason, m.Alternatives
+	t.SourceTitle, t.DisplayTitle, t.TitleNormalizationSource, t.TitleNormalizationConfidence = m.SourceTitle, m.DisplayTitle, m.TitleNormalizationSource, m.TitleNormalizationConfidence
 }

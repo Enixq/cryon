@@ -13,6 +13,8 @@ package trackmeta
 import (
 	"regexp"
 	"strings"
+
+	"Cryon2/internal/domain"
 )
 
 // Separators — разделители «исполнитель/название» в порядке предпочтения.
@@ -46,6 +48,16 @@ func SplitArtistTitle(raw string) (artist, title string) {
 	return "", title
 }
 
+func ApplyTitleNormalization(track domain.Track, raw string) domain.Track {
+	normalized := NormalizeTitle(raw)
+	track.SourceTitle = normalized.Original
+	track.DisplayTitle = normalized.Display
+	track.TitleNormalizationSource = normalized.Evidence
+	track.TitleNormalizationConfidence = normalized.Confidence
+	track.Title = normalized.Display
+	return track
+}
+
 // decorationWords — слова-«украшения» из заголовков загрузок. Скобочная группа
 // удаляется из названия ТОЛЬКО если состоит целиком из таких слов: так
 // «(Official Video)», «(Lyric Video)», «(HD)», «(Клип)» уходят, а значимые
@@ -64,9 +76,51 @@ var decorationWords = map[string]bool{
 }
 
 var (
-	bracketGroupRe = regexp.MustCompile(`\s*[\(\[][^()\[\]]*[\)\]]`)
-	tokenRe        = regexp.MustCompile(`[^\p{L}\p{N}]+`)
+	bracketGroupRe  = regexp.MustCompile(`\s*[\(\[][^()\[\]]*[\)\]]`)
+	tokenRe         = regexp.MustCompile(`[^\p{L}\p{N}]+`)
+	seoPrefixRe     = regexp.MustCompile(`(?i)^(?:#[\p{L}\p{N}_-]+\s*)+`)
+	servicePrefixRe = regexp.MustCompile(`(?i)^(?:(?:текст\s+песни|lyrics(?:\s+video)?|official\s+(?:audio|video))\s*[:\-–—|]?\s*)+`)
 )
+
+type TitleNormalization struct {
+	Original   string
+	Display    string
+	Confidence float64
+	Evidence   string
+}
+
+// NormalizeTitle removes presentation noise while retaining meaningful
+// recording suffixes. The original value is always returned for persistence.
+func NormalizeTitle(raw string) TitleNormalization {
+	original := strings.TrimSpace(raw)
+	display := CleanTitle(original)
+	evidence := ""
+	if display != original {
+		evidence = "service_decoration"
+	}
+	if next := seoPrefixRe.ReplaceAllString(display, ""); next != display {
+		display = strings.TrimSpace(next)
+		evidence = "seo_prefix"
+	}
+	if next := servicePrefixRe.ReplaceAllString(display, ""); next != display {
+		display = strings.TrimSpace(next)
+		if evidence == "" {
+			evidence = "service_phrase"
+		}
+	}
+	display = strings.Join(strings.Fields(display), " ")
+	if display == "" {
+		display = original
+	}
+	confidence := 1.0
+	if display != original {
+		confidence = .72
+	}
+	if evidence == "service_decoration" {
+		confidence = .62
+	}
+	return TitleNormalization{Original: original, Display: display, Confidence: confidence, Evidence: evidence}
+}
 
 // isDecorationOnly сообщает, что строка состоит только из слов-«украшений».
 func isDecorationOnly(s string) bool {

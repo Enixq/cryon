@@ -97,6 +97,41 @@ func TestNewerSchemaIsNotDowngraded(t *testing.T) {
 	}
 }
 
+func TestSchema11DatabaseOpensAndMigratesFromSchema10(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "cryon.db")
+	db := &Store{dbPath: path}
+	if err := db.Init(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.db.ExecContext(ctx, `UPDATE schema_migrations SET version = 10 WHERE name = 'core'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	migrated := &Store{dbPath: path}
+	if err := migrated.Init(ctx); err != nil {
+		t.Fatal(err)
+	}
+	defer migrated.Close()
+
+	var version int
+	if err := migrated.db.QueryRowContext(ctx, `SELECT version FROM schema_migrations WHERE name='core'`).Scan(&version); err != nil {
+		t.Fatal(err)
+	}
+	if version != 11 {
+		t.Fatalf("schema version = %d, want 11", version)
+	}
+	for _, table := range []string{"recommendation_impressions", "recommendation_interactions"} {
+		var name string
+		if err := migrated.db.QueryRowContext(ctx, `SELECT name FROM sqlite_master WHERE type='table' AND name=?`, table).Scan(&name); err != nil {
+			t.Fatalf("table %s: %v", table, err)
+		}
+	}
+}
+
 func TestRetryJobWaitsBeforeNextClaim(t *testing.T) {
 	ctx := context.Background()
 	db := &Store{dbPath: filepath.Join(t.TempDir(), "cryon.db")}

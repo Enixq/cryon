@@ -359,6 +359,11 @@ func (e *Engine) resolveMetadataBatch(ctx context.Context, metadata []domain.Tra
 		if ctx.Err() != nil {
 			break
 		}
+		if e.musicbrainzAutoEnrich && e.musicbrainz != nil && (meta.ISRC != "" || meta.RecordingMBID != "") {
+			if enriched, ok, enrichErr := e.musicbrainz.EnrichTrack(ctx, meta); enrichErr == nil && ok {
+				meta = enriched
+			}
+		}
 		key := fmt.Sprintf("reco:recording:v3:%x", sha256.Sum256([]byte(trackKey(meta))))
 		var found []domain.Track
 		if e.store != nil {

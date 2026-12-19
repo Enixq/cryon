@@ -31,31 +31,39 @@ const (
 // Track — единый доменный трек. JSON-теги совпадают с фронтендом,
 // чтобы Wails-биндинги отдавали данные без дополнительного маппинга.
 type Track struct {
-	VersionInfo          VersionInfo          `json:"versionInfo,omitempty"`
-	DiscoverySources     []string             `json:"discoverySources,omitempty"`
-	PlaybackReason       string               `json:"playbackReason,omitempty"`
-	Alternatives         []VersionAlternative `json:"alternatives,omitempty"`
-	RecommendationID     string               `json:"recommendationId,omitempty"`
-	DJSessionID          string               `json:"djSessionId,omitempty"`
-	DJPlanID             string               `json:"djPlanId,omitempty"`
-	ForcedSource         bool                 `json:"forcedSource,omitempty"`
-	RecommendationReason string               `json:"recommendationReason,omitempty"`
-	FromCache            bool                 `json:"fromCache,omitempty"`
-	ID                   string               `json:"id"`
-	Service              ServiceID            `json:"service"`
-	Title                string               `json:"title"`
-	Artists              []string             `json:"artists"`
-	Album                string               `json:"album,omitempty"`
-	ReleaseDate          string               `json:"releaseDate,omitempty"`
-	Genre                string               `json:"genre,omitempty"`
-	Tags                 []string             `json:"tags,omitempty"`
-	ISRC                 string               `json:"isrc,omitempty"`
-	DurationMs           int                  `json:"durationMs,omitempty"`
-	PlayCount            int                  `json:"playCount,omitempty"`
-	Quality              string               `json:"quality,omitempty"`
-	ArtworkURL           string               `json:"artworkUrl,omitempty"`
-	ExternalURL          string               `json:"externalUrl,omitempty"`
-	PlayableKind         PlayableKind         `json:"playableKind"`
+	VersionInfo                  VersionInfo          `json:"versionInfo,omitempty"`
+	RecordingMBID                string               `json:"recordingMbid,omitempty"`
+	ArtistMBIDs                  []string             `json:"artistMbids,omitempty"`
+	ReleaseMBID                  string               `json:"releaseMbid,omitempty"`
+	ReleaseGroupMBID             string               `json:"releaseGroupMbid,omitempty"`
+	SourceTitle                  string               `json:"sourceTitle,omitempty"`
+	DisplayTitle                 string               `json:"displayTitle,omitempty"`
+	TitleNormalizationSource     string               `json:"titleNormalizationSource,omitempty"`
+	TitleNormalizationConfidence float64              `json:"titleNormalizationConfidence,omitempty"`
+	DiscoverySources             []string             `json:"discoverySources,omitempty"`
+	PlaybackReason               string               `json:"playbackReason,omitempty"`
+	Alternatives                 []VersionAlternative `json:"alternatives,omitempty"`
+	RecommendationID             string               `json:"recommendationId,omitempty"`
+	DJSessionID                  string               `json:"djSessionId,omitempty"`
+	DJPlanID                     string               `json:"djPlanId,omitempty"`
+	ForcedSource                 bool                 `json:"forcedSource,omitempty"`
+	RecommendationReason         string               `json:"recommendationReason,omitempty"`
+	FromCache                    bool                 `json:"fromCache,omitempty"`
+	ID                           string               `json:"id"`
+	Service                      ServiceID            `json:"service"`
+	Title                        string               `json:"title"`
+	Artists                      []string             `json:"artists"`
+	Album                        string               `json:"album,omitempty"`
+	ReleaseDate                  string               `json:"releaseDate,omitempty"`
+	Genre                        string               `json:"genre,omitempty"`
+	Tags                         []string             `json:"tags,omitempty"`
+	ISRC                         string               `json:"isrc,omitempty"`
+	DurationMs                   int                  `json:"durationMs,omitempty"`
+	PlayCount                    int                  `json:"playCount,omitempty"`
+	Quality                      string               `json:"quality,omitempty"`
+	ArtworkURL                   string               `json:"artworkUrl,omitempty"`
+	ExternalURL                  string               `json:"externalUrl,omitempty"`
+	PlayableKind                 PlayableKind         `json:"playableKind"`
 }
 
 // MusicService — единый контракт адаптера источника.
@@ -104,6 +112,10 @@ type CanonicalTrack struct {
 	NormalizedArtist   string      `json:"normalizedArtist"`
 	Album              string      `json:"album,omitempty"`
 	ISRC               string      `json:"isrc,omitempty"`
+	RecordingMBID      string      `json:"recordingMbid,omitempty"`
+	ArtistMBIDs        []string    `json:"artistMbids,omitempty"`
+	ReleaseMBID        string      `json:"releaseMbid,omitempty"`
+	ReleaseGroupMBID   string      `json:"releaseGroupMbid,omitempty"`
 	DurationMs         int         `json:"durationMs,omitempty"`
 	ArtworkURL         string      `json:"artworkUrl,omitempty"`
 	Explicit           bool        `json:"explicit"`

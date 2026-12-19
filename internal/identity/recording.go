@@ -15,6 +15,12 @@ func MatchRecording(anchor, found domain.Track) (float64, string) {
 	if !versionCompatible(anchor, found) {
 		return 0, "version_metadata_mismatch"
 	}
+	if anchor.RecordingMBID != "" && found.RecordingMBID != "" {
+		if strings.EqualFold(anchor.RecordingMBID, found.RecordingMBID) {
+			return .99, "recording_mbid"
+		}
+		return 0, "recording_mbid_mismatch"
+	}
 	left, reason := matchRecordingDirection(anchor, found)
 	right, otherReason := matchRecordingDirection(found, anchor)
 	if right > left {
@@ -52,6 +58,9 @@ func matchRecordingDirection(anchor, found domain.Track) (float64, string) {
 			}
 		}
 	}
+	if !artistMatch && sharedArtistMBID(anchor.ArtistMBIDs, found.ArtistMBIDs) {
+		artistMatch = true
+	}
 	if !artistMatch {
 		return 0, "artist_mismatch"
 	}
@@ -73,6 +82,22 @@ func matchRecordingDirection(anchor, found domain.Track) (float64, string) {
 		score += .03
 	}
 	return math.Min(1, score), "matched"
+}
+
+func sharedArtistMBID(left, right []string) bool {
+	seen := map[string]bool{}
+	for _, id := range left {
+		id = strings.ToLower(strings.TrimSpace(id))
+		if id != "" {
+			seen[id] = true
+		}
+	}
+	for _, id := range right {
+		if seen[strings.ToLower(strings.TrimSpace(id))] {
+			return true
+		}
+	}
+	return false
 }
 
 func RecordingVersion(title string) domain.VersionKind {

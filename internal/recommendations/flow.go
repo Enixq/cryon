@@ -158,6 +158,8 @@ func (e *Engine) GenerateFlow(ctx context.Context, f intelligence.Flow, limit in
 	}
 	d.setStage("identity", len(fresh), uniqueDomainTracks(fresh))
 	d.setStage("playback", len(fresh), uniqueDomainTracks(fresh))
+	fresh = e.reserveAutomatic(fresh)
+	defer e.releaseAutomatic(fresh)
 	e.recordCollectionExposures(ctx, fresh, &d)
 	return fresh, nil
 }

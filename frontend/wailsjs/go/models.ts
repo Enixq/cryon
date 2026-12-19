@@ -784,6 +784,14 @@ export namespace domain {
 	    }
 	}
 	export class Track {
+	    recordingMbid?: string;
+	    artistMbids?: string[];
+	    releaseMbid?: string;
+	    releaseGroupMbid?: string;
+	    sourceTitle?: string;
+	    displayTitle?: string;
+	    titleNormalizationSource?: string;
+	    titleNormalizationConfidence?: number;
 	    versionInfo?: VersionInfo;
 	    discoverySources?: string[];
 	    playbackReason?: string;
@@ -816,6 +824,14 @@ export namespace domain {
 	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.recordingMbid = source["recordingMbid"];
+	        this.artistMbids = source["artistMbids"];
+	        this.releaseMbid = source["releaseMbid"];
+	        this.releaseGroupMbid = source["releaseGroupMbid"];
+	        this.sourceTitle = source["sourceTitle"];
+	        this.displayTitle = source["displayTitle"];
+	        this.titleNormalizationSource = source["titleNormalizationSource"];
+	        this.titleNormalizationConfidence = source["titleNormalizationConfidence"];
 	        this.versionInfo = this.convertValues(source["versionInfo"], VersionInfo);
 	        this.discoverySources = source["discoverySources"];
 	        this.playbackReason = source["playbackReason"];

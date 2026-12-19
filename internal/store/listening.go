@@ -10,6 +10,9 @@ import (
 type ListeningEvent struct {
 	ProfileID     string       `json:"profileId,omitempty"`
 	SessionID     string       `json:"sessionId,omitempty"`
+	Origin        string       `json:"origin,omitempty"`
+	RequestID     string       `json:"requestId,omitempty"`
+	EndReason     string       `json:"endReason,omitempty"`
 	Sequence      int64        `json:"sequence,omitempty"`
 	Origin        string       `json:"origin,omitempty"`
 	RequestID     string       `json:"requestId,omitempty"`

@@ -14,6 +14,7 @@ import (
 
 	"Cryon2/internal/domain"
 	"Cryon2/internal/logging"
+	"Cryon2/internal/trackmeta"
 	"Cryon2/internal/websearch"
 )
 
@@ -180,14 +181,15 @@ func (s *Service) webSearch(ctx context.Context, query string) ([]domain.Track, 
 		if artist == "" {
 			artist = "SoundCloud"
 		}
-		tracks = append(tracks, domain.Track{
+		track := domain.Track{
 			ID:           item.URL,
 			Service:      domain.ServiceSoundCloud,
 			Title:        cleanSoundCloudTitle(item.Title),
 			Artists:      []string{artist},
 			ExternalURL:  item.URL,
 			PlayableKind: domain.PlayableEmbeddedWeb,
-		})
+		}
+		tracks = append(tracks, trackmeta.ApplyTitleNormalization(track, track.Title))
 	}
 
 	log.Debug("soundcloud: found via bing", "count", len(tracks))

@@ -165,7 +165,7 @@ func canonicalFor(track domain.Track) domain.CanonicalTrack {
 	seed := normalizedArtist + "|" + normalizedTitle
 	// Same titles with incompatible lengths or release variants must not share
 	// a canonical ID even when they were conservatively kept in separate groups.
-	seed += fmt.Sprintf("|%s|%s|%d|%s", recordingVariant(track.Title), Normalize(track.Album), track.DurationMs, Normalize(track.ISRC))
+	seed += fmt.Sprintf("|%s|%s|%d|%s|%s", recordingVariant(track.Title), Normalize(track.Album), track.DurationMs, Normalize(track.ISRC), strings.ToLower(strings.TrimSpace(track.RecordingMBID)))
 	v := DescribeVersion(track)
 	seed += fmt.Sprintf("|%s|%s", v.Kind, v.ContentRating)
 	sum := sha1.Sum([]byte(seed))
@@ -178,6 +178,10 @@ func canonicalFor(track domain.Track) domain.CanonicalTrack {
 		NormalizedArtist:   normalizedArtist,
 		Album:              track.Album,
 		ISRC:               track.ISRC,
+		RecordingMBID:      track.RecordingMBID,
+		ArtistMBIDs:        append([]string(nil), track.ArtistMBIDs...),
+		ReleaseMBID:        track.ReleaseMBID,
+		ReleaseGroupMBID:   track.ReleaseGroupMBID,
 		DurationMs:         track.DurationMs,
 		ArtworkURL:         track.ArtworkURL,
 		IdentityConfidence: 1,
@@ -198,7 +202,7 @@ func candidateFor(track domain.Track) domain.PlaybackCandidate {
 }
 
 func sameWork(canonical domain.CanonicalTrack, track domain.Track) bool {
-	anchor := domain.Track{Title: canonical.Title, Artists: []string{canonical.Artist}, Album: canonical.Album, DurationMs: canonical.DurationMs, ISRC: canonical.ISRC}
+	anchor := domain.Track{Title: canonical.Title, Artists: []string{canonical.Artist}, Album: canonical.Album, DurationMs: canonical.DurationMs, ISRC: canonical.ISRC, RecordingMBID: canonical.RecordingMBID, ArtistMBIDs: canonical.ArtistMBIDs}
 	score, _ := MatchRecording(anchor, track)
 	return score > 0
 }

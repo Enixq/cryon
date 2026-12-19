@@ -26,6 +26,10 @@ func recordingPresentation(t domain.Track) domain.Track {
 func RecordingKeys(t domain.Track) []string {
 	keys := []string{}
 	seen := map[string]bool{}
+	if id := strings.ToLower(strings.TrimSpace(t.RecordingMBID)); id != "" {
+		keys = append(keys, "recording_mbid:"+id)
+		seen["recording_mbid:"+id] = true
+	}
 	// A parsed uploader title is a lookup alias, never proof that the actual
 	// artist should be discarded (e.g. two artists both have "Song - Live").
 	for _, presentation := range []domain.Track{t, recordingPresentation(t)} {
@@ -52,7 +56,7 @@ func recordingSignature(t domain.Track) string {
 
 func signatureFromKeys(t domain.Track, keys []string) string {
 	v := DescribeVersion(t)
-	return fmt.Sprintf("%s|%s|%d|%s|%s", strings.Join(keys, "\x00"), strings.ToUpper(strings.ReplaceAll(t.ISRC, "-", "")), t.DurationMs, v.Kind, v.ContentRating)
+	return fmt.Sprintf("%s|%s|%s|%d|%s|%s", strings.Join(keys, "\x00"), strings.ToUpper(strings.ReplaceAll(t.ISRC, "-", "")), strings.ToLower(strings.TrimSpace(t.RecordingMBID)), t.DurationMs, v.Kind, v.ContentRating)
 }
 
 func Equivalent(a, b domain.Track) bool { score, _ := MatchRecording(a, b); return score > 0 }

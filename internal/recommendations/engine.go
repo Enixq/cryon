@@ -21,6 +21,8 @@ import (
 	"Cryon2/internal/logging"
 	"Cryon2/internal/services/deezer"
 	"Cryon2/internal/services/lastfm"
+	"Cryon2/internal/services/listenbrainz"
+	"Cryon2/internal/services/musicbrainz"
 	"Cryon2/internal/store"
 )
 
@@ -41,16 +43,21 @@ type Engine struct {
 	trackSimilarAvailable func() bool
 	trackSimilar          func(context.Context, domain.Track) ([]domain.Track, error)
 	feedbackMu            sync.Mutex
+	reservationMu         sync.Mutex
+	reservations          []automaticReservation
 	store                 store.Store
 	lastfm                *lastfm.Client
 	// deezer — бесключевой граф похожести (fallback к Last.fm). Даёт похожих
 	// артистов, топ-треки и чарт без ключа/регистрации, поэтому рекомендации
 	// работают «из коробки». Только ГРАФ: аудио из Deezer не берём — найденные
 	// названия ищутся в обычных проигрываемых источниках.
-	deezer *deezer.Client
-	search SearchFunc
-	favFn  func(ctx context.Context) ([]domain.Track, error)
-	histFn func(ctx context.Context, limit int) ([]store.HistoryRow, error)
+	deezer                *deezer.Client
+	listenbrainz          *listenbrainz.Client
+	musicbrainz           *musicbrainz.Client
+	musicbrainzAutoEnrich bool
+	search                SearchFunc
+	favFn                 func(ctx context.Context) ([]domain.Track, error)
+	histFn                func(ctx context.Context, limit int) ([]store.HistoryRow, error)
 	// Плейлисты — третий локальный сигнал вкуса наряду с избранным и историей:
 	// добавить трек в свой плейлист это осознанный выбор, не случайное
 	// прослушивание.
@@ -69,6 +76,16 @@ func (e *Engine) SetTrackSimilarity(provider func(context.Context, domain.Track)
 func (e *Engine) SetTrackSimilarityAvailability(available func() bool) {
 	e.trackSimilarAvailable = available
 }
+
+// SetListenBrainz adds an independent discovery graph. Its results are merged
+// with Last.fm and Deezer before playback resolution.
+func (e *Engine) SetListenBrainz(client *listenbrainz.Client) { e.listenbrainz = client }
+
+// SetMusicBrainz enables optional identity enrichment for metadata candidates.
+// It never becomes a requirement for local recommendations or playback.
+func (e *Engine) SetMusicBrainz(client *musicbrainz.Client) { e.musicbrainz = client }
+
+func (e *Engine) SetMusicBrainzAutoEnrich(enabled bool) { e.musicbrainzAutoEnrich = enabled }
 
 // New собирает движок. store и search обязательны; lastfm может быть без ключа,
 // а deezer — бесключевой граф-фолбэк (см. поле deezer). Даже без ключа Last.fm
@@ -1390,10 +1407,8 @@ func artistKey(t domain.Track) string {
 	return strings.ToLower(strings.TrimSpace(t.Artists[0]))
 }
 
-// similarArtistsCached — похожие артисты с кэшем в SQLite (TTL сутки). Сначала
-// Last.fm (богаче: числовой match + теговый слой), при пустом или ошибочном
-// ответе — бесключевой граф Deezer. Ключ кэша нейтральный (graph:*), т.к.
-// результат может прийти из любого графа; старые lastfm:*-ключи истекут сами.
+// similarArtistsCached merges independent graph evidence before ranking. A
+// failed provider does not discard successful partial results.
 func (e *Engine) similarArtistsCached(ctx context.Context, artist string, limit int) []lastfm.Artist {
 	key := "graph:similar:v1:" + strings.ToLower(artist)
 	if e.store != nil {
@@ -1405,27 +1420,36 @@ func (e *Engine) similarArtistsCached(ctx context.Context, artist string, limit 
 		}
 	}
 
-	var res []lastfm.Artist
+	var parts [][]lastfm.Artist
 	errored := false
 	if e.lastfm.Available() {
 		got, err := e.lastfm.SimilarArtists(ctx, artist, limit)
 		if err != nil {
 			errored = true
 			logging.L().Debug("recommendations: similar artists (lastfm) не удалось", "artist", artist, "err", err)
-		} else {
-			res = got
+		} else if len(got) > 0 {
+			parts = append(parts, got)
 		}
 	}
-	// Фолбэк на бесключевой граф Deezer: ключа Last.fm нет или он ничего не дал.
-	if len(res) == 0 && e.deezer != nil && e.deezer.Available() {
+	if e.deezer != nil && e.deezer.Available() {
 		got, err := e.deezer.SimilarArtists(ctx, artist, limit)
 		if err != nil {
 			errored = true
 			logging.L().Debug("recommendations: similar artists (deezer) не удалось", "artist", artist, "err", err)
-		} else {
-			res = deezerArtistsToLastfm(got)
+		} else if len(got) > 0 {
+			parts = append(parts, deezerArtistsToLastfm(got))
 		}
 	}
+	if e.listenbrainz != nil && e.listenbrainz.Available() {
+		got, err := e.listenbrainz.SimilarArtistsByName(ctx, artist, limit)
+		if err != nil {
+			errored = true
+			logging.L().Debug("recommendations: similar artists (listenbrainz) не удалось", "artist", artist, "err", err)
+		} else if len(got) > 0 {
+			parts = append(parts, listenBrainzArtistsToLastfm(got))
+		}
+	}
+	res := mergeGraphArtists(parts...)
 
 	// Кэшируем и пустой результат (артист неизвестен обоим графам), но не после
 	// сетевой ошибки — иначе транзиентный сбой заблокировал бы повтор на сутки.
@@ -1446,8 +1470,7 @@ func (e *Engine) similarArtistsCached(ctx context.Context, artist string, limit 
 	return res
 }
 
-// topTracksCached — топ-треки артиста с кэшем в SQLite (TTL сутки). Та же схема
-// «Last.fm → Deezer-фолбэк», что и в similarArtistsCached.
+// topTracksCached merges Last.fm, Deezer and ListenBrainz track evidence.
 func (e *Engine) topTracksCached(ctx context.Context, artist string, limit int) []lastfm.Track {
 	key := "graph:toptracks:v1:" + strings.ToLower(artist)
 	if e.store != nil {
@@ -1459,26 +1482,36 @@ func (e *Engine) topTracksCached(ctx context.Context, artist string, limit int) 
 		}
 	}
 
-	var res []lastfm.Track
+	var parts [][]lastfm.Track
 	errored := false
 	if e.lastfm.Available() {
 		got, err := e.lastfm.TopArtistTracks(ctx, artist, limit)
 		if err != nil {
 			errored = true
 			logging.L().Debug("recommendations: top tracks (lastfm) не удалось", "artist", artist, "err", err)
-		} else {
-			res = got
+		} else if len(got) > 0 {
+			parts = append(parts, got)
 		}
 	}
-	if len(res) == 0 && e.deezer != nil && e.deezer.Available() {
+	if e.deezer != nil && e.deezer.Available() {
 		got, err := e.deezer.TopArtistTracks(ctx, artist, limit)
 		if err != nil {
 			errored = true
 			logging.L().Debug("recommendations: top tracks (deezer) не удалось", "artist", artist, "err", err)
-		} else {
-			res = deezerTracksToLastfm(got)
+		} else if len(got) > 0 {
+			parts = append(parts, deezerTracksToLastfm(got))
 		}
 	}
+	if e.listenbrainz != nil && e.listenbrainz.Available() {
+		got, err := e.listenbrainz.SearchRecordings(ctx, artist, limit)
+		if err != nil {
+			errored = true
+			logging.L().Debug("recommendations: recordings (listenbrainz) не удалось", "artist", artist, "err", err)
+		} else if len(got) > 0 {
+			parts = append(parts, listenBrainzRecordingsToLastfm(got))
+		}
+	}
+	res := mergeGraphTracks(parts...)
 
 	if e.store != nil && (len(res) > 0 || !errored) {
 		if data, mErr := json.Marshal(res); mErr == nil {
@@ -1516,6 +1549,99 @@ func deezerTracksToLastfm(in []deezer.Track) []lastfm.Track {
 		out = append(out, lastfm.Track{Name: t.Title, Artist: t.Artist, Match: t.Match})
 	}
 	return out
+}
+
+func listenBrainzArtistsToLastfm(in []listenbrainz.Artist) []lastfm.Artist {
+	out := make([]lastfm.Artist, 0, len(in))
+	for _, artist := range in {
+		out = append(out, lastfm.Artist{Name: artist.Name, Match: artist.Score})
+	}
+	return out
+}
+
+func listenBrainzRecordingsToLastfm(in []listenbrainz.Recording) []lastfm.Track {
+	out := make([]lastfm.Track, 0, len(in))
+	for _, recording := range in {
+		out = append(out, lastfm.Track{Name: recording.Title, Artist: recording.Artist, Match: recording.Score})
+	}
+	return out
+}
+
+func mergeGraphArtists(parts ...[]lastfm.Artist) []lastfm.Artist {
+	type merged struct {
+		artist  lastfm.Artist
+		sources int
+	}
+	byKey := map[string]merged{}
+	for _, part := range parts {
+		for _, artist := range part {
+			key := identity.Normalize(artist.Name)
+			if key == "" {
+				continue
+			}
+			current, ok := byKey[key]
+			if !ok {
+				current.artist = artist
+			}
+			if artist.Match > current.artist.Match {
+				current.artist.Match = artist.Match
+			}
+			current.sources++
+			byKey[key] = current
+		}
+	}
+	out := make([]lastfm.Artist, 0, len(byKey))
+	for _, item := range byKey {
+		item.artist.Match = minFloat(1, item.artist.Match+float64(item.sources-1)*0.08)
+		out = append(out, item.artist)
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Match > out[j].Match })
+	if len(out) > 0 {
+		return out[:min(len(out), 100)]
+	}
+	return out
+}
+
+func mergeGraphTracks(parts ...[]lastfm.Track) []lastfm.Track {
+	type merged struct {
+		track   lastfm.Track
+		sources int
+	}
+	byKey := map[string]merged{}
+	for _, part := range parts {
+		for _, track := range part {
+			key := identity.Normalize(track.Artist) + "|" + identity.Normalize(track.Name)
+			if key == "|" {
+				continue
+			}
+			current, ok := byKey[key]
+			if !ok {
+				current.track = track
+			}
+			if track.Match > current.track.Match {
+				current.track.Match = track.Match
+			}
+			current.sources++
+			byKey[key] = current
+		}
+	}
+	out := make([]lastfm.Track, 0, len(byKey))
+	for _, item := range byKey {
+		item.track.Match = minFloat(1, item.track.Match+float64(item.sources-1)*0.08)
+		out = append(out, item.track)
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Match > out[j].Match })
+	if len(out) > 0 {
+		return out[:min(len(out), 200)]
+	}
+	return out
+}
+
+func minFloat(a, b float64) float64 {
+	if a < b {
+		return a
+	}
+	return b
 }
 
 // MixKind — тип авто-подборки.

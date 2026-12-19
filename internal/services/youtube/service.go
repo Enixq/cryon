@@ -720,7 +720,7 @@ func trackFromYouTubeRenderer(renderer map[string]any) (domain.Track, bool) {
 	if artist != "" {
 		artists = []string{artist}
 	}
-	return domain.Track{
+	track := domain.Track{
 		ID:           videoID,
 		Service:      domain.ServiceYouTube,
 		Title:        title,
@@ -729,7 +729,8 @@ func trackFromYouTubeRenderer(renderer map[string]any) (domain.Track, bool) {
 		ArtworkURL:   thumbnailURL(videoID),
 		ExternalURL:  "https://music.youtube.com/watch?v=" + videoID,
 		PlayableKind: domain.PlayableStream,
-	}, true
+	}
+	return trackmeta.ApplyTitleNormalization(track, title), true
 }
 
 func youtubeText(value any) string {
@@ -798,7 +799,7 @@ func tracksFromBing(results []websearch.Result) []domain.Track {
 		if artist != "" {
 			artists = []string{artist}
 		}
-		tracks = append(tracks, domain.Track{
+		track := domain.Track{
 			ID:           videoID,
 			Service:      domain.ServiceYouTube,
 			Title:        title,
@@ -806,7 +807,8 @@ func tracksFromBing(results []websearch.Result) []domain.Track {
 			ArtworkURL:   thumbnailURL(videoID),
 			ExternalURL:  "https://music.youtube.com/watch?v=" + videoID,
 			PlayableKind: domain.PlayableStream,
-		})
+		}
+		tracks = append(tracks, trackmeta.ApplyTitleNormalization(track, title))
 	}
 	return tracks
 }
@@ -913,7 +915,7 @@ func (s *Service) searchByYtDlp(ctx context.Context, query string) ([]domain.Tra
 				playCount = int(count)
 			}
 		}
-		tracks = append(tracks, domain.Track{
+		track := domain.Track{
 			ID:           videoID,
 			Service:      domain.ServiceYouTube,
 			Title:        title,
@@ -923,7 +925,8 @@ func (s *Service) searchByYtDlp(ctx context.Context, query string) ([]domain.Tra
 			ArtworkURL:   thumbnailURL(videoID),
 			ExternalURL:  externalURL,
 			PlayableKind: domain.PlayableStream,
-		})
+		}
+		tracks = append(tracks, trackmeta.ApplyTitleNormalization(track, title))
 	}
 	return tracks, nil
 }

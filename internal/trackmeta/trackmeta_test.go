@@ -55,3 +55,21 @@ func TestCleanTitle(t *testing.T) {
 		}
 	}
 }
+
+func TestNormalizeTitlePreservesSourceAndVersion(t *testing.T) {
+	result := NormalizeTitle("#Guf #Ураган #Текст ТЕКСТ ПЕСНИ GUF, MURAVEI - Ураган")
+	if result.Original == result.Display {
+		t.Fatalf("NormalizeTitle не убрал служебное оформление: %#v", result)
+	}
+	if result.Display == "" || result.Display[0] == '#' {
+		t.Fatalf("NormalizeTitle оставил SEO-префикс: %q", result.Display)
+	}
+	if result.Original == "" || result.Confidence <= 0 || result.Evidence == "" {
+		t.Fatalf("NormalizeTitle не сохранил происхождение нормализации: %#v", result)
+	}
+
+	remix := NormalizeTitle("Song (Remix) [Official Video]")
+	if remix.Display != "Song (Remix)" {
+		t.Fatalf("NormalizeTitle удалил значимую версию: %q", remix.Display)
+	}
+}
