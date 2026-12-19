@@ -14,9 +14,6 @@ type ListeningEvent struct {
 	RequestID     string       `json:"requestId,omitempty"`
 	EndReason     string       `json:"endReason,omitempty"`
 	Sequence      int64        `json:"sequence,omitempty"`
-	Origin        string       `json:"origin,omitempty"`
-	RequestID     string       `json:"requestId,omitempty"`
-	EndReason     string       `json:"endReason,omitempty"`
 	ID            string       `json:"id"`
 	Track         domain.Track `json:"track"`
 	StartedAtMs   int64        `json:"startedAtMs"`
