@@ -38,6 +38,130 @@ export function ClearNotifications() {
   return window['go']['main']['App']['ClearNotifications']();
 }
 
+export function CloudAccount() {
+  return window['go']['main']['App']['CloudAccount']();
+}
+
+export function CloudActiveProfile() {
+  return window['go']['main']['App']['CloudActiveProfile']();
+}
+
+export function CloudChangePassword(arg1, arg2) {
+  return window['go']['main']['App']['CloudChangePassword'](arg1, arg2);
+}
+
+export function CloudConfirmRecovery(arg1, arg2) {
+  return window['go']['main']['App']['CloudConfirmRecovery'](arg1, arg2);
+}
+
+export function CloudConfirmVerification(arg1) {
+  return window['go']['main']['App']['CloudConfirmVerification'](arg1);
+}
+
+export function CloudConnectAck(arg1, arg2, arg3) {
+  return window['go']['main']['App']['CloudConnectAck'](arg1, arg2, arg3);
+}
+
+export function CloudConnectDevices() {
+  return window['go']['main']['App']['CloudConnectDevices']();
+}
+
+export function CloudConnectHeartbeatForProfile(arg1, arg2, arg3) {
+  return window['go']['main']['App']['CloudConnectHeartbeatForProfile'](arg1, arg2, arg3);
+}
+
+export function CloudConnectPollForProfile(arg1) {
+  return window['go']['main']['App']['CloudConnectPollForProfile'](arg1);
+}
+
+export function CloudConnectPrepare(arg1, arg2) {
+  return window['go']['main']['App']['CloudConnectPrepare'](arg1, arg2);
+}
+
+export function CloudConnectResult(arg1) {
+  return window['go']['main']['App']['CloudConnectResult'](arg1);
+}
+
+export function CloudConnectSend(arg1) {
+  return window['go']['main']['App']['CloudConnectSend'](arg1);
+}
+
+export function CloudDevices() {
+  return window['go']['main']['App']['CloudDevices']();
+}
+
+export function CloudForgetProfile(arg1) {
+  return window['go']['main']['App']['CloudForgetProfile'](arg1);
+}
+
+export function CloudHistorySharing() {
+  return window['go']['main']['App']['CloudHistorySharing']();
+}
+
+export function CloudImportGuestFavorites() {
+  return window['go']['main']['App']['CloudImportGuestFavorites']();
+}
+
+export function CloudLogin(arg1, arg2, arg3, arg4, arg5) {
+  return window['go']['main']['App']['CloudLogin'](arg1, arg2, arg3, arg4, arg5);
+}
+
+export function CloudLogout() {
+  return window['go']['main']['App']['CloudLogout']();
+}
+
+export function CloudOrderPlaylists(arg1) {
+  return window['go']['main']['App']['CloudOrderPlaylists'](arg1);
+}
+
+export function CloudProfiles() {
+  return window['go']['main']['App']['CloudProfiles']();
+}
+
+export function CloudRenameDevice(arg1, arg2) {
+  return window['go']['main']['App']['CloudRenameDevice'](arg1, arg2);
+}
+
+export function CloudRequestRecovery(arg1) {
+  return window['go']['main']['App']['CloudRequestRecovery'](arg1);
+}
+
+export function CloudRequestVerification() {
+  return window['go']['main']['App']['CloudRequestVerification']();
+}
+
+export function CloudResume() {
+  return window['go']['main']['App']['CloudResume']();
+}
+
+export function CloudRevokeDevice(arg1) {
+  return window['go']['main']['App']['CloudRevokeDevice'](arg1);
+}
+
+export function CloudSavedProfiles() {
+  return window['go']['main']['App']['CloudSavedProfiles']();
+}
+
+export function CloudSetHistorySharing(arg1) {
+  return window['go']['main']['App']['CloudSetHistorySharing'](arg1);
+}
+
+export function CloudStatus() {
+  return window['go']['main']['App']['CloudStatus']();
+}
+
+export function CloudSwitchProfile(arg1) {
+  return window['go']['main']['App']['CloudSwitchProfile'](arg1);
+}
+
+export function CloudSyncOnce() {
+  return window['go']['main']['App']['CloudSyncOnce']();
+}
+
+export function ConfigureIntelligence(arg1) {
+  return window['go']['main']['App']['ConfigureIntelligence'](arg1);
+}
+
 export function ContinueAsGuest() {
   return window['go']['main']['App']['ContinueAsGuest']();
 }
@@ -104,6 +228,10 @@ export function ImportSpotifyLibraryExport(arg1) {
 
 export function InstallUpdate() {
   return window['go']['main']['App']['InstallUpdate']();
+}
+
+export function IntelligenceStatus() {
+  return window['go']['main']['App']['IntelligenceStatus']();
 }
 
 export function LastFMConnected() {
@@ -244,6 +372,10 @@ export function PlayerStop() {
 
 export function PreviewSpotifyLibraryExport(arg1) {
   return window['go']['main']['App']['PreviewSpotifyLibraryExport'](arg1);
+}
+
+export function RateRecommendation(arg1, arg2) {
+  return window['go']['main']['App']['RateRecommendation'](arg1, arg2);
 }
 
 export function RecoFeedbackState() {
