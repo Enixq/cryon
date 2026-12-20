@@ -137,7 +137,11 @@ type App struct {
 	reco                *recommendations.Engine
 	lyrics              *lyrics.Client
 	audioMuse           *audiomuse.Client
+	lastFM              *lastfm.Client
+	listenBrainz        *listenbrainz.Client
+	musicBrainz         *musicbrainz.Client
 	mu                  sync.Mutex
+	integrationMu       sync.Mutex
 	eventsMu            sync.Mutex
 	statusMu            sync.RWMutex
 	remoteStateMu       sync.RWMutex
@@ -190,13 +194,16 @@ func NewApp() *App {
 	// используется, если задан ключ; иначе — бесключевой граф Deezer, поэтому
 	// рекомендации работают без настройки. Поиск делегируем SearchAll, чтобы
 	// находить реальные проигрываемые треки (аудио из Deezer не берётся).
-	app.reco = recommendations.New(app.store, lastfm.New(cfg.LastFMAPIKey), deezer.New(), func(ctx context.Context, query string) ([]domain.Track, error) {
+	app.lastFM = lastfm.New(cfg.LastFMAPIKey)
+	app.listenBrainz = listenbrainz.NewWithCredentials(cfg.ListenBrainzURL, cfg.ListenBrainzUser, cfg.ListenBrainzToken)
+	app.musicBrainz = musicbrainz.New(cfg.MusicBrainzURL, cfg.MusicBrainzUserAgent)
+	app.reco = recommendations.New(app.store, app.lastFM, deezer.New(), func(ctx context.Context, query string) ([]domain.Track, error) {
 		return app.searchInSourcesContext(ctx, query, nil)
 	})
-	app.reco.SetListenBrainz(listenbrainz.New(cfg.ListenBrainzURL))
-	mb := musicbrainz.New(cfg.MusicBrainzURL, cfg.MusicBrainzUserAgent)
-	app.reco.SetMusicBrainz(mb)
+	app.reco.SetListenBrainz(app.listenBrainz)
+	app.reco.SetMusicBrainz(app.musicBrainz)
 	app.reco.SetMusicBrainzAutoEnrich(cfg.MusicBrainzAutoEnrich)
+	app.reco.SetAudioMuse(app.audioMuse)
 	app.reco.SetTrackSimilarity(func(ctx context.Context, seed domain.Track) ([]domain.Track, error) {
 		if service, ok := app.registry[domain.ServiceYandex].(*yandex.Service); ok {
 			return service.SimilarTracks(ctx, seed)
@@ -237,6 +244,8 @@ func (a *App) startup(ctx context.Context) {
 			a.restoreYandexToken(ctx)
 			a.restoreLastFMKey(ctx)
 			a.restoreServiceCredentials(ctx)
+			a.restoreIntegrationSettings(ctx)
+			go a.ensureBundledAudioMuse(ctx)
 		}
 	} else {
 		a.startupError = "хранилище недоступно"
@@ -1578,7 +1587,7 @@ func firstArtist(t domain.Track) string {
 
 // GetSetting возвращает значение настройки по ключу. Если ключа нет — пустая строка.
 func (a *App) GetSetting(key string) (string, error) {
-	if strings.HasPrefix(key, "intelligence.") || strings.HasPrefix(key, "cloud.") || strings.HasPrefix(key, "reco.v2.") {
+	if strings.HasPrefix(key, "intelligence.") || strings.HasPrefix(key, "cloud.") || strings.HasPrefix(key, "reco.v2.") || protectedIntegrationSetting(key) {
 		return "", fmt.Errorf("private setting")
 	}
 	if a.store == nil {
@@ -1593,7 +1602,7 @@ func (a *App) GetSetting(key string) (string, error) {
 
 // SetSetting сохраняет значение настройки по ключу.
 func (a *App) SetSetting(key string, value string) error {
-	if strings.HasPrefix(key, "intelligence.") || strings.HasPrefix(key, "cloud.") || strings.HasPrefix(key, "reco.v2.") {
+	if strings.HasPrefix(key, "intelligence.") || strings.HasPrefix(key, "cloud.") || strings.HasPrefix(key, "reco.v2.") || protectedIntegrationSetting(key) {
 		return fmt.Errorf("private setting")
 	}
 	if a.store == nil {

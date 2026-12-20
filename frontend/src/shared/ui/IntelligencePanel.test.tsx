@@ -72,9 +72,9 @@ it("updates the result and status from the same collection snapshot, retaining o
       </QueryClientProvider>
     </MemoryRouter>,
   );
-  await screen.findByText("Cryon DJ · Персональная подборка готова");
-  fireEvent.click(screen.getByText("Подобрать музыку"));
-  await screen.findByText("Cryon DJ · Инструменты DJ собирают кандидатов…");
+  await screen.findByText("Музыка под твой вкус");
+  fireEvent.click(await screen.findByRole("button", { name: "Подобрать музыку" }));
+  await screen.findByText("Инструменты DJ собирают кандидатов…");
   view = {
     ...view,
     job: {
@@ -118,7 +118,7 @@ it("updates the result and status from the same collection snapshot, retaining o
     await client.invalidateQueries({ queryKey: ["djCollection"] });
   });
   expect(
-    await screen.findByText("Cryon DJ · Проверяем версии и потоки в музыкальных источниках…"),
+    await screen.findByText("Проверяем версии и потоки в музыкальных источниках…"),
   ).toBeInTheDocument();
   expect(screen.getByText(/YouTube · используется в очереди/)).toBeInTheDocument();
   expect(screen.getByText(/VK Музыка · требуется вход/)).toBeInTheDocument();
@@ -132,7 +132,7 @@ it("updates the result and status from the same collection snapshot, retaining o
   await act(async () => {
     await client.invalidateQueries({ queryKey: ["djCollection"] });
   });
-  expect(await screen.findByText(/Cryon DJ · Кандидаты не прошли/)).toBeInTheDocument();
+  expect(await screen.findByText(/Кандидаты не прошли/)).toBeInTheDocument();
   expect(screen.getByTestId("tracks")).toHaveTextContent("old-result");
   view = {
     ...view,
@@ -144,7 +144,7 @@ it("updates the result and status from the same collection snapshot, retaining o
     await client.invalidateQueries({ queryKey: ["djCollection"] });
   });
   await waitFor(() => expect(screen.getByTestId("tracks")).toHaveTextContent("new-result"));
-  expect(screen.getByText("Cryon DJ · Персональная подборка готова")).toBeInTheDocument();
+  expect(screen.getByText("Музыка под твой вкус")).toBeInTheDocument();
   expect(screen.queryByText(/Предыдущая подборка/)).not.toBeInTheDocument();
   client.clear();
 });
@@ -183,7 +183,7 @@ it("refreshes an unfinished DJ job on focus despite the application's disabled f
       </QueryClientProvider>
     </MemoryRouter>,
   );
-  await screen.findByText("Cryon DJ · DJ определяет стратегию поиска…");
+  await screen.findByText("DJ определяет стратегию поиска…");
   expect(screen.getByText(/Поиск по музыкальным источникам ещё не начат/)).toBeInTheDocument();
   act(() => focusManager.setFocused(false));
   view = {
@@ -192,7 +192,7 @@ it("refreshes an unfinished DJ job on focus despite the application's disabled f
   };
   act(() => focusManager.setFocused(true));
   expect(
-    await screen.findByText("Cryon DJ · Превышено время ожидания ответа модели"),
+    await screen.findByText("Превышено время ожидания ответа модели"),
   ).toBeInTheDocument();
   client.clear();
 });

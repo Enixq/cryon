@@ -11,6 +11,7 @@ playback "Cryon2/internal/playback"
 store "Cryon2/internal/store"
 )
 func(a *App) APIHandler()(http.Handler) { release:=core.GuardProfileOperation(a.App);defer release();return a.App.APIHandler() }
+func(a *App) CallAPI(arg1 string,arg2 string,arg3 string)(core.APIResponse) { release:=core.GuardProfileOperation(a.App);defer release();return a.App.CallAPI(arg1,arg2,arg3) }
 func(a *App) AddFavorite(arg1 domain.Track)(error) { release:=core.GuardProfileOperation(a.App);defer release();return a.App.AddFavorite(arg1) }
 func(a *App) AddHistory(arg1 domain.Track)(error) { release:=core.GuardProfileOperation(a.App);defer release();return a.App.AddHistory(arg1) }
 func(a *App) AddLocalFolder(arg1 string)([]domain.Track,error) { release:=core.GuardProfileOperation(a.App);defer release();return a.App.AddLocalFolder(arg1) }

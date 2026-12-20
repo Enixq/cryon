@@ -49,6 +49,27 @@ func TestDJSettingsNeverExposeKey(t *testing.T) {
 	}
 }
 
+func TestIntelligenceDiagnosticsReportsOptionalAudioMuse(t *testing.T) {
+	a := &App{ctx: context.Background()}
+	rec := httptest.NewRecorder()
+	a.APIHandler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/intelligence/diagnostics", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status: got %d, body %s", rec.Code, rec.Body.String())
+	}
+	var payload struct {
+		AudioMuse struct {
+			State      string `json:"state"`
+			Configured bool   `json:"configured"`
+		} `json:"audioMuse"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload.AudioMuse.Configured || payload.AudioMuse.State != "not_configured" {
+		t.Fatalf("unexpected AudioMuse diagnostics: %+v", payload.AudioMuse)
+	}
+}
+
 func TestDJSubmissionHonorsConfigurationAndPersistedBudget(t *testing.T) {
 	a := coordinatorApp(t)
 	ctx := context.Background()

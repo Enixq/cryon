@@ -68,6 +68,43 @@ func New(baseURL, userAgent string) *Client {
 
 func (c *Client) Available() bool { return c != nil && c.baseURL != "" }
 
+func (c *Client) Health(ctx context.Context) error {
+	if !c.Available() {
+		return fmt.Errorf("MusicBrainz: клиент не настроен")
+	}
+	values := url.Values{"query": {`recording:"Cryon"`}, "fmt": {"json"}, "limit": {"1"}}
+	var lastErr error
+	for attempt := 0; attempt < 3; attempt++ {
+		raw, err := c.get(ctx, "health", "/ws/2/recording", values)
+		if err == nil {
+			if !json.Valid(raw) {
+				return fmt.Errorf("MusicBrainz: ответ не является JSON")
+			}
+			return nil
+		}
+		lastErr = err
+		if !isTemporaryUpstreamError(err) || attempt == 2 {
+			break
+		}
+		timer := time.NewTimer(time.Duration(attempt+1) * 500 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		case <-timer.C:
+		}
+	}
+	return lastErr
+}
+
+func isTemporaryUpstreamError(err error) bool {
+	if err == nil {
+		return false
+	}
+	message := err.Error()
+	return strings.Contains(message, "HTTP 429") || strings.Contains(message, "HTTP 502") || strings.Contains(message, "HTTP 503") || strings.Contains(message, "HTTP 504")
+}
+
 func (c *Client) SetRateLimit(interval time.Duration) {
 	if c == nil {
 		return

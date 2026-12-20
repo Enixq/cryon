@@ -66,6 +66,23 @@ func (c *Client) Available() bool {
 	return c != nil && c.key() != ""
 }
 
+func (c *Client) Health(ctx context.Context) error {
+	if !c.Available() {
+		return fmt.Errorf("Last.fm: API-ключ не задан")
+	}
+	var payload struct {
+		Error   int    `json:"error"`
+		Message string `json:"message"`
+	}
+	if err := c.get(ctx, map[string]string{"method": "artist.getinfo", "artist": "Cher"}, &payload); err != nil {
+		return err
+	}
+	if payload.Error != 0 {
+		return fmt.Errorf("Last.fm: %s (код %d)", payload.Message, payload.Error)
+	}
+	return nil
+}
+
 // Artist — похожий артист из ответа Last.fm.
 type Artist struct {
 	Name  string

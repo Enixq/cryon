@@ -134,6 +134,12 @@ export const SETTINGS_CATEGORIES: SettingsCategory[] = [
         keywords: ["движок", "авантюрность", "подбор", "персонализация", "рекомендации"],
       },
       {
+        id: "integrations",
+        title: "ListenBrainz, MusicBrainz и AudioMuse",
+        description: "Подключение музыкальных интеграций без переменных окружения.",
+        icon: Sparkles,
+        keywords: ["listenbrainz", "musicbrainz", "audiomuse", "интеграции", "токен"],
+      },      {
         id: "lastfm",
         title: "Last.fm",
         description: "Дополнить рекомендации",
@@ -220,11 +226,18 @@ export const SETTINGS_CATEGORIES: SettingsCategory[] = [
   ),
   category(
     "diagnostics",
-    "Диагностика",
-    "Состояние компонентов, ошибки и технические отчёты.",
+    "Проверка системы",
+    "Проверка Cryon API, рекомендаций, интеграций и музыкальных источников.",
     Activity,
-    ["диагностика", "журналы", "ошибки", "состояние", "отчёт"],
+    ["проверка системы", "диагностика", "интеграции", "журналы", "ошибки", "состояние", "отчёт"],
     [
+      {
+        id: "system",
+        title: "Проверка системы",
+        description: "Проверить Cryon API, рекомендации, AudioMuse и внешние сервисы.",
+        icon: Activity,
+        keywords: ["проверить всё", "интеграции", "audiomuse", "listenbrainz", "musicbrainz", "last.fm"],
+      },
       {
         id: "sources",
         title: "Состояние источников",

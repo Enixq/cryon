@@ -11,6 +11,7 @@ vi.mock("../shared/api/v1", () => ({
   apiV1BaseUrl: vi.fn().mockReturnValue("http://localhost:1234"),
   resolvePlaybackV1: vi.fn(),
   resolvePlaybackFallbackV1: vi.fn(),
+  queueLocalAudioAnalysisV1: vi.fn().mockResolvedValue(undefined),
 }));
 
 vi.mock("../shared/api/client", async (importOriginal) => ({

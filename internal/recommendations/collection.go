@@ -233,8 +233,9 @@ func (e *Engine) Generate(ctx context.Context, kind CollectionKind, limit int, e
 		tracks, playback := e.discovery.Resolve(ctx, result.Candidates, limit)
 		valid := []domain.Track{}
 		resolvedIndex := &identity.RecordingIndex{}
+		resolvedWorks := &identity.WorkIndex{}
 		for _, t := range tracks {
-			if p.recordingBlocked(t) || trackArtistBlocked(t, p.blockedArtists) {
+			if p.recordingBlocked(t) || p.automaticCooldown(t) || trackArtistBlocked(t, p.blockedArtists) {
 				result.Diagnostic.Excluded["resolved_recording_blocked"]++
 				continue
 			}
@@ -250,12 +251,13 @@ func (e *Engine) Generate(ctx context.Context, kind CollectionKind, limit int, e
 				result.Diagnostic.Excluded["resolved_release_not_recent"]++
 				continue
 			}
-			if p.Snapshot != nil && resolvedIndex.Contains(t) {
+			if resolvedIndex.Contains(t) || resolvedWorks.Contains(t) {
 				result.Diagnostic.Excluded["resolved_duplicate"]++
 				continue
 			}
+			resolvedIndex.Add(t)
+			resolvedWorks.Add(t)
 			if p.Snapshot != nil {
-				resolvedIndex.Add(t)
 				t.RecommendationID = result.Diagnostic.ID
 			}
 			valid = append(valid, t)
@@ -305,17 +307,20 @@ func (e *Engine) Generate(ctx context.Context, kind CollectionKind, limit int, e
 	}
 	if originalDiagnostic != nil {
 		index := &identity.RecordingIndex{}
+		works := &identity.WorkIndex{}
 		merged := append([]domain.Track{}, retained...)
 		for _, t := range retained {
 			index.Add(t)
+			works.Add(t)
 		}
 		for _, t := range result.Tracks {
 			if len(merged) >= limit {
 				break
 			}
-			if !index.Contains(t) {
+			if !index.Contains(t) && !works.Contains(t) {
 				merged = append(merged, t)
 				index.Add(t)
+				works.Add(t)
 			}
 		}
 		for i := range merged {
@@ -403,7 +408,7 @@ func (e *Engine) selectCollection(p Profile, pool []Candidate, limit int, d Coll
 			d.reject(c, "not_playable")
 			continue
 		}
-		if p.recordingBlocked(t) || trackArtistBlocked(t, p.blockedArtists) {
+		if p.recordingBlocked(t) || p.automaticCooldown(t) || trackArtistBlocked(t, p.blockedArtists) {
 			d.reject(c, "explicit_block")
 			continue
 		}
@@ -484,9 +489,7 @@ func (e *Engine) selectCollection(p Profile, pool []Candidate, limit int, d Coll
 	}
 	// Alternative versions share a work, but remain separate recordings. Choose
 	// one musical entry for the list; the resolver retains their distinct IDs.
-	if e.discovery != nil {
-		items = preferWorkVersions(items, e.djPlaybackPreferences)
-	}
+	items = preferWorkVersions(items, e.djPlaybackPreferences)
 	d.Ranked = len(items)
 	d.setStage("eligibility", len(items), len(items))
 	d.setStage("ranking", len(items), len(items))
@@ -655,7 +658,7 @@ func collectionAffinity(p Profile, c Candidate) float64 {
 }
 func collectionEligible(p Profile, c Candidate, kind CollectionKind, now time.Time) bool {
 	t := c.Track
-	if t.ID == "" || t.Service == "" || t.Title == "" || firstTrackArtist(t) == "" || (!domain.IsSongDuration(t.DurationMs) && !(c.DiscoveryOnly && t.DurationMs == 0)) || (!c.DiscoveryOnly && t.PlayableKind != "" && t.PlayableKind != domain.PlayableStream) || p.recordingBlocked(t) || trackArtistBlocked(t, p.blockedArtists) {
+	if t.ID == "" || t.Service == "" || t.Title == "" || firstTrackArtist(t) == "" || (!domain.IsSongDuration(t.DurationMs) && !(c.DiscoveryOnly && t.DurationMs == 0)) || (!c.DiscoveryOnly && t.PlayableKind != "" && t.PlayableKind != domain.PlayableStream) || p.recordingBlocked(t) || p.automaticCooldown(t) || trackArtistBlocked(t, p.blockedArtists) {
 		return false
 	}
 	if (kind == CollectionPersonal || kind == CollectionWeekly) && p.recordingKnown(t) {

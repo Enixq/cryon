@@ -52,6 +52,9 @@ func (e *Engine) DJChannels() []intelligence.ChannelBudget {
 	if e.trackSimilar != nil && (e.trackSimilarAvailable == nil || e.trackSimilarAvailable()) {
 		out = append(out, intelligence.ChannelBudget{Channel: intelligence.Channel{Provider: "yandex", Capability: "similar_tracks"}, MaxCandidates: 20})
 	}
+	if e.audioMuseAvailable() {
+		out = append(out, intelligence.ChannelBudget{Channel: intelligence.Channel{Provider: "audiomuse", Capability: "similar_tracks"}, MaxCandidates: 20})
+	}
 	return out
 }
 
@@ -130,6 +133,8 @@ func (e *Engine) ExecuteDJStep(ctx context.Context, step intelligence.SearchStep
 					recordOrigin(ctx, t, seed, rank)
 				}
 			}
+		case (intelligence.Channel{Provider: "audiomuse", Capability: "similar_tracks"}):
+			tracks, err = e.audioMuseTracks(ctx, seed, step.Limit)
 		}
 	}
 	tracks = e.Allowed(ctx, tracks)
@@ -200,10 +205,12 @@ func (e *Engine) SetDJPlaybackPreferences(fn func() identity.Preferences) {
 }
 
 func (e *Engine) FinalizeDJ(ctx context.Context, tracks []domain.Track, exclude []domain.Track, limit int) []domain.Track {
-	seen := map[string]bool{}
+	excluded := &identity.RecordingIndex{}
 	for _, t := range exclude {
-		seen[identity.Normalize(strings.Join(t.Artists, " "))+"|"+identity.Normalize(t.Title)] = true
+		excluded.Add(t)
 	}
+	selected := &identity.RecordingIndex{}
+	selectedWorks := &identity.WorkIndex{}
 	out := []domain.Track{}
 	for _, group := range musicalGroups(e.Allowed(ctx, tracks)) {
 		if len(group.Candidates) == 0 {
@@ -226,10 +233,12 @@ func (e *Engine) FinalizeDJ(ctx context.Context, tracks []domain.Track, exclude 
 			continue
 		}
 		t := *picked
-		key := identity.Normalize(strings.Join(t.Artists, " ")) + "|" + identity.Normalize(t.Title)
-		if !seen[key] {
-			out = append(out, t)
+		if excluded.Contains(t) || selected.Contains(t) || selectedWorks.Contains(t) {
+			continue
 		}
+		selected.Add(t)
+		selectedWorks.Add(t)
+		out = append(out, t)
 	}
 
 	// Keep the coordinator's MMR order. Finalization is playback validation,

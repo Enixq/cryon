@@ -147,14 +147,19 @@ $apkName = if ($Release) { "app-release.apk" } else { "app-debug.apk" }
 $apkPath = Join-Path $android "app\build\outputs\apk\$apkKind\$apkName"
 if (Test-Path $apkPath) { Remove-Item -Force $apkPath }
 $previousJavaToolOptions = $env:JAVA_TOOL_OPTIONS
+$socketDirectory = $null
 try {
     if ($WindowsSocketWorkaround) {
         $socketDirectory = Join-Path ([System.IO.Path]::GetTempPath()) ("cryon-gradle-missing-" + [guid]::NewGuid().ToString("N"))
+        New-Item -ItemType Directory -Force -Path $socketDirectory | Out-Null
         $env:JAVA_TOOL_OPTIONS = "$previousJavaToolOptions `"-Djdk.net.unixdomain.tmpdir=$socketDirectory`"".Trim()
     }
     Invoke-Checked $gradlew @($gradleTask, "--no-daemon") $android
 } finally {
     $env:JAVA_TOOL_OPTIONS = $previousJavaToolOptions
+    if ($socketDirectory -and (Test-Path -LiteralPath $socketDirectory)) {
+        Remove-Item -Recurse -Force -LiteralPath $socketDirectory -ErrorAction SilentlyContinue
+    }
 }
 
 # --- 5. Итоговый путь + копия в dist/ ---

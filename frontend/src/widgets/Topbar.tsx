@@ -4,7 +4,6 @@ import { useNavigate } from "react-router-dom";
 import { useUiStore } from "../store/uiStore";
 import { usePlaybackView as usePlayerStore } from "../shared/lib/playbackView";
 import { useMediaQuery, LAYOUT_BREAKPOINTS } from "../shared/lib/useMediaQuery";
-import { RecommendationEngineBadge } from "../shared/ui/RecommendationEngineBadge";
 import { NotificationBell } from "./NotificationBell";
 
 export function Topbar() {
@@ -70,7 +69,6 @@ export function Topbar() {
       </div>
 
       <div className="ml-auto flex items-center gap-3">
-        <RecommendationEngineBadge />
         {/* На узком экране встроенная панель «Сейчас играет» скрыта — кнопка
             открывает её как выдвижную поверх контента. */}
         {hasTrack ? (

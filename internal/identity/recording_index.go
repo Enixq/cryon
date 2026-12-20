@@ -61,6 +61,98 @@ func signatureFromKeys(t domain.Track, keys []string) string {
 
 func Equivalent(a, b domain.Track) bool { score, _ := MatchRecording(a, b); return score > 0 }
 
+// WorkKeys identify one musical work while ignoring a recognized version
+// suffix such as a remix label. They are used only to keep recommendation
+// lists from showing the same work several times. RecordingKeys remains the
+// stricter index for history, exclusions and playback-version matching.
+func WorkKeys(t domain.Track) []string {
+	title := workTitle(t.Title)
+	if title == "" {
+		return nil
+	}
+	keys := []string{}
+	seen := map[string]bool{}
+	for _, artist := range t.Artists {
+		parts := strings.FieldsFunc(artist, func(r rune) bool {
+			return r == ',' || r == ';' || r == '&'
+		})
+		for _, part := range parts {
+			name := artistName(part)
+			if name == "" {
+				continue
+			}
+			key := name + "|" + title
+			if !seen[key] {
+				seen[key] = true
+				keys = append(keys, key)
+			}
+		}
+	}
+	if len(keys) == 0 {
+		keys = append(keys, "|"+title)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+func WorkEquivalent(a, b domain.Track) bool {
+	leftVersion, rightVersion := DescribeVersion(a), DescribeVersion(b)
+	if leftVersion.ContentRating != domain.ContentUnknown && rightVersion.ContentRating != domain.ContentUnknown && leftVersion.ContentRating != rightVersion.ContentRating {
+		return false
+	}
+	if leftVersion.Kind != rightVersion.Kind && !((leftVersion.Kind == domain.VersionOriginal && rightVersion.Kind == domain.VersionUnknown) || (rightVersion.Kind == domain.VersionOriginal && leftVersion.Kind == domain.VersionUnknown)) {
+		return false
+	}
+	left := WorkKeys(a)
+	right := map[string]bool{}
+	for _, key := range WorkKeys(b) {
+		right[key] = true
+	}
+	for _, key := range left {
+		if right[key] {
+			return true
+		}
+	}
+	return false
+}
+
+type WorkIndex struct {
+	byKey map[string][]domain.Track
+}
+
+func (i *WorkIndex) Add(t domain.Track) {
+	if i.byKey == nil {
+		i.byKey = map[string][]domain.Track{}
+	}
+	for _, key := range WorkKeys(t) {
+		known := i.byKey[key]
+		duplicate := false
+		for _, row := range known {
+			if WorkEquivalent(row, t) {
+				duplicate = true
+				break
+			}
+		}
+		if !duplicate {
+			i.byKey[key] = append(known, t)
+		}
+	}
+}
+
+func (i *WorkIndex) Contains(t domain.Track) bool {
+	if i == nil || len(i.byKey) == 0 {
+		return false
+	}
+	for _, key := range WorkKeys(t) {
+		for _, known := range i.byKey[key] {
+			if WorkEquivalent(known, t) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // RecordingIndex is a request-local lookup for history and explicit exclusions.
 // Distinct work keys avoid scanning a large artist's entire catalogue.
 type RecordingIndex struct {

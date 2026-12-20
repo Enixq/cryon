@@ -28,6 +28,13 @@ const RETRY_DELAY_MS = 5000;
 /** Резервный опрос: очередь могла не меняться, а запас уже на исходе. */
 const POLL_MS = 1000;
 
+function radioTrackKey(track: { title: string; artist: string; versionInfo?: { kind?: string; contentRating?: string } }): string {
+  const artist = track.artist.trim().toLocaleLowerCase().replace(/\s+/g, " ");
+  const title = track.title.trim().toLocaleLowerCase().replace(/\s+/g, " ");
+  const version = `${track.versionInfo?.kind ?? ""}|${track.versionInfo?.contentRating ?? ""}`;
+  return `${artist}|${title}|${version}`;
+}
+
 export function startRadioAutoplay(): () => void {
   let inflight = false;
   let retryAt = 0;
@@ -92,9 +99,14 @@ export function startRadioAutoplay(): () => void {
         )
           return;
         const prefix = latest.queue.slice(0, latest.currentIndex + 2);
-        const known = new Set((preparedOnly ? prefix : latest.queue).map((track) => track.id));
+        const known = new Set((preparedOnly ? prefix : latest.queue).map(radioTrackKey));
         const fresh = (flowId || related.some((t) => t.djPlanId) ? related : rankRadioTracks(related))
-          .filter((track) => !known.has(track.id))
+          .filter((track) => {
+            const key = radioTrackKey(track);
+            if (known.has(key)) return false;
+            known.add(key);
+            return true;
+          })
           .slice(0, 12);
         if (fresh.length === 0) {
           retryAt = Date.now() + RETRY_DELAY_MS;

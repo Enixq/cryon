@@ -12,7 +12,7 @@ func (s *Store) SettingUpdate(ctx context.Context, key string, update func(strin
 	if s.db == nil {
 		return errors.New("sqlite store не инициализирован")
 	}
-	if cloudSecret(key) {
+	if protectedSetting(key) {
 		return errors.New("atomic secret update unsupported")
 	}
 	tx, err := s.db.BeginTx(ctx, nil)

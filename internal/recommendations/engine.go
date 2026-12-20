@@ -19,6 +19,7 @@ import (
 	"Cryon2/internal/identity"
 	"Cryon2/internal/intelligence"
 	"Cryon2/internal/logging"
+	"Cryon2/internal/services/audiomuse"
 	"Cryon2/internal/services/deezer"
 	"Cryon2/internal/services/lastfm"
 	"Cryon2/internal/services/listenbrainz"
@@ -55,6 +56,7 @@ type Engine struct {
 	listenbrainz          *listenbrainz.Client
 	musicbrainz           *musicbrainz.Client
 	musicbrainzAutoEnrich bool
+	audiomuse             *audiomuse.Client
 	search                SearchFunc
 	favFn                 func(ctx context.Context) ([]domain.Track, error)
 	histFn                func(ctx context.Context, limit int) ([]store.HistoryRow, error)
@@ -86,6 +88,11 @@ func (e *Engine) SetListenBrainz(client *listenbrainz.Client) { e.listenbrainz =
 func (e *Engine) SetMusicBrainz(client *musicbrainz.Client) { e.musicbrainz = client }
 
 func (e *Engine) SetMusicBrainzAutoEnrich(enabled bool) { e.musicbrainzAutoEnrich = enabled }
+
+// SetAudioMuse adds optional acoustic-neighbor discovery to the existing
+// recommendation pipeline. The local engine remains fully usable when the
+// connector is disabled or unavailable.
+func (e *Engine) SetAudioMuse(client *audiomuse.Client) { e.audiomuse = client }
 
 // New собирает движок. store и search обязательны; lastfm может быть без ключа,
 // а deezer — бесключевой граф-фолбэк (см. поле deezer). Даже без ключа Last.fm
@@ -224,6 +231,7 @@ type taste struct {
 	seen map[string]bool
 	// blockedTracks contains explicit dislikes, independently of listening history.
 	blockedTracks map[string]bool
+	cooldown      *identity.RecordingIndex
 	recentArtists map[string]bool
 	// sources — насколько пользователь пользуется каждым источником. Нужен,
 	// чтобы рекомендованный трек приходил из привычного сервиса.
@@ -245,6 +253,7 @@ func (e *Engine) buildTasteWindow(ctx context.Context, historyLimit int, history
 	weights := map[string]*artistWeight{}
 	seenTrackKeys := map[string]bool{}
 	blockedTracks := map[string]bool{}
+	cooldown := &identity.RecordingIndex{}
 	recentArtists := map[string]bool{}
 	sources := sourcePrefs{}
 
@@ -325,6 +334,9 @@ func (e *Engine) buildTasteWindow(ctx context.Context, historyLimit int, history
 				// перебивать текущие предпочтения и тянуть в радар случайные жанры.
 				if r.PlayedAtMs <= 0 {
 					continue
+				}
+				if now-r.PlayedAtMs >= 0 && now-r.PlayedAtMs <= int64(48*time.Hour/time.Millisecond) && r.State != "displayed" && r.State != "queued" && r.State != "generated" && r.State != "delivered" {
+					cooldown.Add(r.Track)
 				}
 				ageDays := float64(now-r.PlayedAtMs) / float64(24*3600*1000)
 				if ageDays > historyDays {
@@ -449,6 +461,7 @@ func (e *Engine) buildTasteWindow(ctx context.Context, historyLimit int, history
 		artists:        out,
 		seen:           seenTrackKeys,
 		blockedTracks:  blockedTracks,
+		cooldown:       cooldown,
 		recentArtists:  recentArtists,
 		sources:        normalizeSources(sources),
 		blockedArtists: blocked,
@@ -921,7 +934,7 @@ func (e *Engine) RelatedTracks(ctx context.Context, seed domain.Track, limit int
 		if err == nil {
 			for _, candidate := range similar {
 				key := trackKey(candidate)
-				if seen[key] || profile.blockedTracks[key] || profile.blockedArtists[artistKey(candidate)] {
+				if seen[key] || profile.cooldown.Contains(candidate) || profile.blockedTracks[key] || profile.blockedArtists[artistKey(candidate)] {
 					continue
 				}
 				seen[key] = true
@@ -984,7 +997,7 @@ func (e *Engine) RelatedTracks(ctx context.Context, seed domain.Track, limit int
 					continue
 				}
 				key := trackKey(best)
-				if seen[key] || profile.blockedTracks[key] {
+				if seen[key] || profile.cooldown.Contains(best) || profile.blockedTracks[key] {
 					continue
 				}
 				seen[key] = true
@@ -1024,7 +1037,7 @@ func (e *Engine) RelatedTracks(ctx context.Context, seed domain.Track, limit int
 					continue
 				}
 				key := trackKey(t)
-				if seen[key] || profile.blockedTracks[key] {
+				if seen[key] || profile.cooldown.Contains(t) || profile.blockedTracks[key] {
 					continue
 				}
 				seen[key] = true
@@ -1440,7 +1453,7 @@ func (e *Engine) similarArtistsCached(ctx context.Context, artist string, limit 
 			parts = append(parts, deezerArtistsToLastfm(got))
 		}
 	}
-	if e.listenbrainz != nil && e.listenbrainz.Available() {
+	if e.listenbrainz != nil && e.listenbrainz.DiscoveryAvailable() {
 		got, err := e.listenbrainz.SimilarArtistsByName(ctx, artist, limit)
 		if err != nil {
 			errored = true
@@ -1502,7 +1515,7 @@ func (e *Engine) topTracksCached(ctx context.Context, artist string, limit int) 
 			parts = append(parts, deezerTracksToLastfm(got))
 		}
 	}
-	if e.listenbrainz != nil && e.listenbrainz.Available() {
+	if e.listenbrainz != nil && e.listenbrainz.DiscoveryAvailable() {
 		got, err := e.listenbrainz.SearchRecordings(ctx, artist, limit)
 		if err != nil {
 			errored = true
@@ -1689,7 +1702,7 @@ func (e *Engine) finalizeRelatedResult(ctx context.Context, seed domain.Track, l
 	}
 	filtered := []domain.Track{}
 	for _, t := range result {
-		if !seen[trackKey(t)] && !blocked.recordingBlocked(t) && !trackArtistBlocked(t, blocked.blockedArtists) {
+		if !seen[trackKey(t)] && !blocked.automaticCooldown(t) && !blocked.recordingBlocked(t) && !trackArtistBlocked(t, blocked.blockedArtists) {
 			seen[trackKey(t)] = true
 			filtered = append(filtered, t)
 		}

@@ -21,8 +21,11 @@ func TestResolveDownloadURLSign(t *testing.T) {
 
 func TestNormalizeCover(t *testing.T) {
 	cases := map[string]string{
-		"":                                "",
-		"avatars.yandex.net/get-music/x/%%": "https://avatars.yandex.net/get-music/x/400x400",
+		"":                                     "",
+		"avatars.yandex.net/get-music/x/%%":    "https://avatars.yandex.net/get-music/x/400x400",
+		"avatars.yandex.net/get-music/x/%%/%%": "https://avatars.yandex.net/get-music/x/400x400/400x400",
+		"https://avatars.yandex.net/get-music/x/%%": "https://avatars.yandex.net/get-music/x/400x400",
+		"//avatars.yandex.net/get-music/x/%%":       "https://avatars.yandex.net/get-music/x/400x400",
 	}
 	for in, want := range cases {
 		if got := normalizeCover(in); got != want {

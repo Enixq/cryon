@@ -653,6 +653,182 @@ export async function getLocalCover(compositeId: string): Promise<string> {
   }
 }
 
+export interface IntegrationSettingsDto {
+  listenBrainzConfigured: boolean;
+  listenBrainzUser: string;
+  musicBrainzAutoEnrich: boolean;
+  musicBrainzUserAgent: string;
+  audioMuseEnabled: boolean;
+  audioMuseConfigured: boolean;
+  audioMuseUrl: string;
+  audioMuseFeaturesPath: string;
+  audioMuseSimilarPath: string;
+}
+
+type IntegrationBridge = {
+  GetIntegrationSettings: () => Promise<IntegrationSettingsDto>;
+  SetListenBrainzCredentials: (user: string, token: string) => Promise<void>;
+  SetMusicBrainzSettings: (autoEnrich: boolean, userAgent: string) => Promise<void>;
+  SetAudioMuseSettings: (
+    enabled: boolean,
+    baseURL: string,
+    token: string,
+    featuresPath: string,
+    similarPath: string,
+  ) => Promise<void>;
+  ResetAudioMuseSettings: () => Promise<void>;
+};
+
+const integrationBridge = App as unknown as IntegrationBridge;
+const integrationSettingsKey = "cryon.integration.settings";
+
+const defaultIntegrationSettings: IntegrationSettingsDto = {
+  listenBrainzConfigured: false,
+  listenBrainzUser: "",
+  musicBrainzAutoEnrich: true,
+  musicBrainzUserAgent: "",
+  audioMuseEnabled: false,
+  audioMuseConfigured: false,
+  audioMuseUrl: "http://127.0.0.1:8000",
+  audioMuseFeaturesPath: "/api/track",
+  audioMuseSimilarPath: "/api/similar_tracks",
+};
+
+export async function getIntegrationSettings(): Promise<IntegrationSettingsDto> {
+  if (hasApiV1Runtime()) return request<IntegrationSettingsDto>("/v1/integrations");
+  if (!isWailsRuntime()) {
+    try {
+      const raw = localStorage.getItem(integrationSettingsKey);
+      return raw
+        ? { ...defaultIntegrationSettings, ...(JSON.parse(raw) as Partial<IntegrationSettingsDto>) }
+        : defaultIntegrationSettings;
+    } catch {
+      return defaultIntegrationSettings;
+    }
+  }
+  return integrationBridge.GetIntegrationSettings();
+}
+
+type IntegrationUpdate = Partial<IntegrationSettingsDto> & {
+  listenBrainzToken?: string;
+  audioMuseToken?: string;
+};
+
+async function updateIntegrationSettingsV1(patch: IntegrationUpdate): Promise<void> {
+  const current = await getIntegrationSettings();
+  await request<IntegrationSettingsDto>("/v1/integrations", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      listenBrainzUser: current.listenBrainzUser,
+      listenBrainzToken: "",
+      musicBrainzAutoEnrich: current.musicBrainzAutoEnrich,
+      musicBrainzUserAgent: current.musicBrainzUserAgent,
+      audioMuseEnabled: current.audioMuseEnabled,
+      audioMuseUrl: current.audioMuseUrl,
+      audioMuseToken: "",
+      audioMuseFeaturesPath: current.audioMuseFeaturesPath,
+      audioMuseSimilarPath: current.audioMuseSimilarPath,
+      ...patch,
+    }),
+  });
+}
+export async function setListenBrainzCredentials(user: string, token: string): Promise<void> {
+  if (hasApiV1Runtime()) {
+    await updateIntegrationSettingsV1({ listenBrainzUser: user, listenBrainzToken: token });
+    return;
+  }
+  if (!isWailsRuntime()) {
+    const current = await getIntegrationSettings();
+    const next = {
+      ...current,
+      listenBrainzUser: user.trim(),
+      listenBrainzConfigured: Boolean(user.trim() && token.trim()),
+    };
+    localStorage.setItem(integrationSettingsKey, JSON.stringify(next));
+    return;
+  }
+  await integrationBridge.SetListenBrainzCredentials(user, token);
+}
+
+export async function setMusicBrainzSettings(autoEnrich: boolean, userAgent: string): Promise<void> {
+  if (hasApiV1Runtime()) {
+    await updateIntegrationSettingsV1({ musicBrainzAutoEnrich: autoEnrich, musicBrainzUserAgent: userAgent });
+    return;
+  }
+  if (!isWailsRuntime()) {
+    const current = await getIntegrationSettings();
+    localStorage.setItem(
+      integrationSettingsKey,
+      JSON.stringify({ ...current, musicBrainzAutoEnrich: autoEnrich, musicBrainzUserAgent: userAgent }),
+    );
+    return;
+  }
+  await integrationBridge.SetMusicBrainzSettings(autoEnrich, userAgent);
+}
+
+export async function setAudioMuseSettings(
+  enabled: boolean,
+  baseURL: string,
+  token: string,
+  featuresPath: string,
+  similarPath: string,
+): Promise<void> {
+  if (hasApiV1Runtime()) {
+    await updateIntegrationSettingsV1({
+      audioMuseEnabled: enabled,
+      audioMuseUrl: baseURL,
+      audioMuseToken: token,
+      audioMuseFeaturesPath: featuresPath,
+      audioMuseSimilarPath: similarPath,
+    });
+    return;
+  }
+  if (!isWailsRuntime()) {
+    const current = await getIntegrationSettings();
+    localStorage.setItem(
+      integrationSettingsKey,
+      JSON.stringify({
+        ...current,
+        audioMuseEnabled: enabled,
+        audioMuseConfigured: enabled && Boolean(baseURL.trim()),
+        audioMuseUrl: baseURL.trim(),
+        audioMuseFeaturesPath: featuresPath.trim(),
+        audioMuseSimilarPath: similarPath.trim(),
+      }),
+    );
+    return;
+  }
+  await integrationBridge.SetAudioMuseSettings(
+    enabled,
+    baseURL,
+    token,
+    featuresPath,
+    similarPath,
+  );
+}
+
+export async function resetAudioMuseSettings(): Promise<void> {
+  if (hasApiV1Runtime()) {
+    await updateIntegrationSettingsV1({
+      audioMuseEnabled: false,
+      audioMuseUrl: "",
+      audioMuseToken: "",
+      audioMuseFeaturesPath: "",
+      audioMuseSimilarPath: "",
+    });
+    return;
+  }
+  if (!isWailsRuntime()) {
+    const current = await getIntegrationSettings();
+    localStorage.setItem(
+      integrationSettingsKey,
+      JSON.stringify({ ...current, audioMuseEnabled: false, audioMuseConfigured: false }),
+    );
+    return;
+  }
+  await integrationBridge.ResetAudioMuseSettings();
+}
 // --- Настройки (персист в SQLite) ---
 
 /** Прочитать значение настройки. Пусто, если ключа нет или мы в вебе. */
@@ -874,6 +1050,9 @@ function onWailsEvent(eventName: string, handler: () => void): () => void {
 }
 
 /** Подписка на успешный вход в Yandex. Возвращает функцию отписки. */
+export function onIntegrationsChanged(handler: () => void): () => void {
+  return onWailsEvent("integrations:changed", handler);
+}
 export function onYandexConnected(handler: () => void): () => void {
   return onWailsEvent("yandex:connected", handler);
 }

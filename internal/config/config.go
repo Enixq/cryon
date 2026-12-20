@@ -20,6 +20,8 @@ type Config struct {
 	// поверх локальной истории и избранного.
 	LastFMAPIKey          string
 	ListenBrainzURL       string
+	ListenBrainzUser      string
+	ListenBrainzToken     string
 	MusicBrainzURL        string
 	MusicBrainzUserAgent  string
 	MusicBrainzAutoEnrich bool
@@ -43,6 +45,8 @@ func Load() Config {
 		MPVPath:               os.Getenv("CRYON_MPV_PATH"),
 		LastFMAPIKey:          os.Getenv("CRYON_LASTFM_API_KEY"),
 		ListenBrainzURL:       os.Getenv("CRYON_LISTENBRAINZ_URL"),
+		ListenBrainzUser:      os.Getenv("CRYON_LISTENBRAINZ_USER"),
+		ListenBrainzToken:     os.Getenv("CRYON_LISTENBRAINZ_TOKEN"),
 		MusicBrainzURL:        os.Getenv("CRYON_MUSICBRAINZ_URL"),
 		MusicBrainzUserAgent:  os.Getenv("CRYON_MUSICBRAINZ_USER_AGENT"),
 		MusicBrainzAutoEnrich: os.Getenv("CRYON_MUSICBRAINZ_AUTO_ENRICH") == "1",

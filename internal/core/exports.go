@@ -4,6 +4,8 @@ import (
 	"context"
 	"io/fs"
 	"net/http"
+	"net/http/httptest"
+	"strings"
 )
 
 // Экспортируемая поверхность core: тонкий слой, через который десктопная
@@ -19,6 +21,24 @@ func (a *App) Startup(ctx context.Context) { a.startup(ctx) }
 // Shutdown — точка входа Wails OnShutdown: останавливает плеер и закрывает
 // хранилище.
 func (a *App) Shutdown(ctx context.Context) { a.shutdown(ctx) }
+
+type APIResponse struct {
+	Status int    `json:"status"`
+	Body   string `json:"body"`
+}
+
+func (a *App) CallAPI(method, path, body string) APIResponse {
+	if strings.TrimSpace(method) == "" {
+		method = http.MethodGet
+	}
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	if body != "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	recorder := httptest.NewRecorder()
+	a.APIHandler().ServeHTTP(recorder, req)
+	return APIResponse{Status: recorder.Code, Body: recorder.Body.String()}
+}
 
 // AssetHandler returns the shared HTTP surface for the desktop asset server:
 // typed API v1 plus local files and stream proxy. Mobile mounts the same API

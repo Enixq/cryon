@@ -46,6 +46,23 @@ func TestYaTrackToDomain(t *testing.T) {
 	}
 }
 
+func TestYaTrackUsesAlbumCoverWhenTrackCoverIsMissing(t *testing.T) {
+	raw := `{
+		"id": 42,
+		"title": "Песня",
+		"durationMs": 200000,
+		"artists": [{"name": "A"}],
+		"albums": [{"id": 99, "title": "Альбом", "coverUri": "avatars.yandex.net/album/%%"}]
+	}`
+	var yt yaTrack
+	if err := json.Unmarshal([]byte(raw), &yt); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if got := yt.toDomain().ArtworkURL; got != "https://avatars.yandex.net/album/400x400" {
+		t.Fatalf("ArtworkURL = %q", got)
+	}
+}
+
 func TestYaTrackUnavailableIsExternal(t *testing.T) {
 	raw := `{"id": 1, "title": "t", "available": false, "albums": [{"id": 2, "title": "al"}]}`
 	var yt yaTrack

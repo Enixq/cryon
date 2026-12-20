@@ -46,7 +46,7 @@ import {
   stopNativeAndroidPlayerAndWait,
   subscribeNativeAndroidPlayback,
 } from "../shared/lib/nativeAndroidPlayer";
-import { resolvePlaybackFallbackV1, resolvePlaybackV1 } from "../shared/api/v1";
+import { queueLocalAudioAnalysisV1, resolvePlaybackFallbackV1, resolvePlaybackV1 } from "../shared/api/v1";
 import { apiV1BaseUrl } from "../shared/api/v1";
 import { registerLocalPlaybackStop } from "../shared/lib/localPlayback";
 import { ListeningSession } from "./listeningSession";
@@ -213,7 +213,7 @@ export function useAudioEngine() {
     const generation = playbackGenerationRef.current;
     const fallbackStartedAt = performance.now();
     fallbackPendingRef.current.set(failedTrack.id, generation);
-    void resolvePlaybackFallbackV1(session.anchor ?? failedTrack, failedTrack.source, [...session.attempted])
+    void Promise.resolve(resolvePlaybackFallbackV1?.(session.anchor ?? failedTrack, failedTrack.source, [...session.attempted]))
       .then((fallback) => {
         const latest = usePlayerStore.getState();
         if (playbackGenerationRef.current !== generation || latest.currentTrack()?.id !== failedTrack.id) return;
@@ -604,6 +604,7 @@ export function useAudioEngine() {
             await enqueueMpv(async () => {
               if (cancelled) return;
               await playerPlay(track.id, mpvUrl, startPositionSeconds);
+              void queueLocalAudioAnalysisV1?.(track, mpvUrl)?.catch(() => {});
               // A cancelled start still owns a process. The next queued stop
               // must see it before another engine or track starts playing.
               playingViaMpvRef.current = true;
@@ -676,6 +677,7 @@ export function useAudioEngine() {
           });
           el.onerror = null;
         } else { el.src = html5Url; }
+        void queueLocalAudioAnalysisV1?.(track, html5Url)?.catch(() => {});
         // Как только известны метаданные — сообщаем реальную длительность
         // (у локальных файлов теги её часто не содержат).
         const trackId = track.id;

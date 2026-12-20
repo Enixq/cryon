@@ -34,6 +34,7 @@ type Profile struct {
 	ratings          feedback
 	knownIndex       *identity.RecordingIndex
 	blockedIndex     *identity.RecordingIndex
+	cooldownIndex    *identity.RecordingIndex
 	known            map[string]bool
 	knownRecordings  map[string]bool
 	played           map[string]int64
@@ -83,6 +84,7 @@ func (e *Engine) CollectionProfile(ctx context.Context, now time.Time) Profile {
 	p.playedRecordings = map[string]map[string]timedRecording{}
 	p.knownIndex = &identity.RecordingIndex{}
 	p.blockedIndex = &identity.RecordingIndex{}
+	p.cooldownIndex = &identity.RecordingIndex{}
 	p.ExplicitArtists = map[string]float64{}
 	p.RecentArtists = map[string]float64{}
 	p.seedWeights = map[string]float64{}
@@ -192,6 +194,9 @@ func (e *Engine) CollectionProfile(ctx context.Context, now time.Time) Profile {
 			age := now.Sub(time.UnixMilli(row.PlayedAtMs))
 			if row.PlayedAtMs <= 0 || age < 0 || age > 730*24*time.Hour {
 				continue
+			}
+			if age <= 48*time.Hour && row.State != "displayed" && row.State != "queued" && row.State != "generated" && row.State != "delivered" {
+				p.cooldownIndex.Add(t)
 			}
 			if v2 {
 				weight := listeningUtility(row)

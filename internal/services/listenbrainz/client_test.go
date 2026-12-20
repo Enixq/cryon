@@ -7,6 +7,31 @@ import (
 	"testing"
 )
 
+func TestHealthUsesCurrentPublicEndpointsAndValidatesToken(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/1/search/users" {
+			if r.URL.Query().Get("search_term") != "Cryon" {
+				t.Fatalf("search_term = %q", r.URL.Query().Get("search_term"))
+			}
+			_, _ = w.Write([]byte(`{"users":[]}`))
+			return
+		}
+		if r.URL.Path == "/1/validate-token" {
+			if r.Header.Get("Authorization") != "Token secret" {
+				t.Fatalf("authorization = %q", r.Header.Get("Authorization"))
+			}
+			_, _ = w.Write([]byte(`{"valid":true}`))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer server.Close()
+
+	if err := NewWithCredentials(server.URL, "user", "secret").Health(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestSearchRecordingsDecodesEnvelopeAndKeepsRankEvidence(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/1/search/recording" {

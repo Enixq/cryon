@@ -1,6 +1,13 @@
 import { useEffect, useState } from "react";
 import { SettingsDisclosure, Toggle } from "../../pages/settings/SettingsControls";
-import { getDJStatus, saveDJConfig, rebuildDJProfile, type DJStatus } from "../api/intelligence";
+import {
+  getDJStatus,
+  getIntelligenceDiagnostics,
+  saveDJConfig,
+  rebuildDJProfile,
+  type DJStatus,
+  type IntelligenceDiagnostics,
+} from "../api/intelligence";
 import {
   getDJSources,
   saveDJSources,
@@ -21,6 +28,8 @@ export function IntelligenceSettings() {
   const [message, setMessage] = useState("");
   const [sources, setSources] = useState<DJSourcePolicy>();
   const [sourceBusy, setSourceBusy] = useState(false);
+  const [diagnostics, setDiagnostics] = useState<IntelligenceDiagnostics>();
+  const [diagnosticsBusy, setDiagnosticsBusy] = useState(false);
   useEffect(() => {
     void getDJSources()
       .then(setSources)
@@ -66,6 +75,16 @@ export function IntelligenceSettings() {
       setMessage((e as Error).message);
     } finally {
       setBusy(false);
+    }
+  };
+  const checkIntegrations = async () => {
+    setDiagnosticsBusy(true);
+    try {
+      setDiagnostics(await getIntelligenceDiagnostics());
+    } catch (e) {
+      setMessage((e as Error).message);
+    } finally {
+      setDiagnosticsBusy(false);
     }
   };
   const field = "mt-1 w-full rounded-lg border border-white/10 bg-black/30 p-2 text-sm text-white";
@@ -184,6 +203,59 @@ export function IntelligenceSettings() {
           {status.tokensToday ?? 0} токенов по ответам API. Ранжирование выполняется на устройстве.
         </p>
       )}
+      <div className="mt-5 border-t border-white/10 pt-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 className="font-medium text-white">Проверка интеграций</h3>
+            <p className="mt-1 text-xs text-slate-400">
+              Показывает фактическое состояние источников, Cryon DJ и AudioMuse в текущем запуске.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => void checkIntegrations()}
+            disabled={diagnosticsBusy}
+            className="rounded-lg bg-white/10 px-3 py-2 text-sm text-slate-200 hover:bg-white/15 disabled:opacity-40"
+          >
+            {diagnosticsBusy ? "Проверяем…" : "Проверить сейчас"}
+          </button>
+        </div>
+        {diagnostics && (
+          <div className="mt-3 grid gap-2 text-sm">
+            <div className="rounded-lg bg-white/[0.04] px-3 py-2 text-slate-300">
+              <span className="font-medium text-white">AudioMuse</span>
+              <span className="ml-2 text-slate-400">{diagnostics.audioMuse.message}</span>
+            </div>
+            {diagnostics.sources.map((source) => (
+              <div
+                key={source.id}
+                className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-white/[0.04] px-3 py-2"
+              >
+                <span className="text-slate-300">{djSourceNames[source.id] ?? source.id}</span>
+                <span
+                  className={
+                    source.level === "ok"
+                      ? "text-emerald-300"
+                      : source.level === "limited"
+                        ? "text-amber-300"
+                        : "text-rose-300"
+                  }
+                >
+                  {source.level === "ok"
+                    ? "работает"
+                    : source.level === "limited"
+                      ? "ограничен"
+                      : source.error || "недоступен"}
+                </span>
+              </div>
+            ))}
+            <p className="text-xs text-slate-500">
+              Проверено {new Date(diagnostics.checkedAt).toLocaleString("ru-RU")}. AudioMuse не
+              является обязательным для работы Cryon DJ.
+            </p>
+          </div>
+        )}
+      </div>
       <button
         disabled={busy}
         className="mt-4 text-sm text-slate-300 underline disabled:opacity-40"

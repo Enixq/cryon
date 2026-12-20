@@ -5,6 +5,7 @@ import { IntelligenceSettings } from "./IntelligenceSettings";
 import {
   getDJSources,
   getDJStatus,
+  getIntelligenceDiagnostics,
   saveDJSources,
   saveDJConfig,
   type DJSourcePolicy,
@@ -14,6 +15,7 @@ vi.mock("../api/intelligence", async (original) => ({
   ...(await original<typeof import("../api/intelligence")>()),
   getDJSources: vi.fn(),
   getDJStatus: vi.fn(),
+  getIntelligenceDiagnostics: vi.fn(),
   saveDJSources: vi.fn(),
   saveDJConfig: vi.fn(),
 }));
@@ -67,4 +69,34 @@ it("saves source enablement and order independently of the model key", async () 
   expect(
     await screen.findByText("Источники сохранены. Новая подборка учтёт изменения."),
   ).toBeInTheDocument();
+});
+
+it("shows the runtime integration check", async () => {
+  vi.mocked(getDJStatus).mockResolvedValue({
+    enabled: false,
+    provider: "openai",
+    model: "",
+    baseUrl: "",
+    configured: false,
+    dailySegments: 100,
+  } as Awaited<ReturnType<typeof getDJStatus>>);
+  vi.mocked(getDJSources).mockResolvedValue({ enabled: {}, priority: [], sources: [] });
+  vi.mocked(getIntelligenceDiagnostics).mockResolvedValue({
+    checkedAt: "2026-12-20T12:00:00Z",
+    dj: {} as Awaited<ReturnType<typeof getDJStatus>>,
+    sources: [{ id: "youtube", connected: true, level: "ok" }],
+    audioMuse: {
+      configured: false,
+      reachable: false,
+      health: false,
+      openapi: false,
+      state: "not_configured",
+      message: "AudioMuse не настроен",
+    },
+  });
+  render(<IntelligenceSettings />);
+  fireEvent.click(screen.getByRole("button", { name: "Проверить сейчас" }));
+  expect(await screen.findByText("AudioMuse не настроен")).toBeInTheDocument();
+  expect(screen.getByText("YouTube")).toBeInTheDocument();
+  expect(screen.getByText("работает")).toBeInTheDocument();
 });

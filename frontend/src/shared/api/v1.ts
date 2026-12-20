@@ -1,4 +1,5 @@
 import type { domain } from "../../../wailsjs/go/models";
+import * as App from "../../../wailsjs/go/main/App";
 import type { Track } from "../types";
 import { mapTrack, mapTracks, toBackendTrack } from "./mappers";
 
@@ -121,27 +122,41 @@ export function apiV1BaseUrl(): string {
 }
 
 export function hasApiV1Runtime(): boolean {
-  if (typeof window === "undefined") return false;
   if (apiV1BaseUrl()) return true;
+  if (typeof window === "undefined") return false;
   return Boolean((window as Window & { go?: { main?: { App?: unknown } } }).go?.main?.App);
 }
 
 export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const base = apiV1BaseUrl();
   if (!hasApiV1Runtime()) throw new Error("API v1 недоступен в этом runtime");
-  const response = await fetch(base + path, init);
-  if (!response.ok) {
-    let message = `API v1: HTTP ${response.status}`;
+  let status: number;
+  let rawBody: string;
+  if (base) {
+    const response = await fetch(base + path, init);
+    status = response.status;
+    rawBody = await response.text();
+  } else {
+    const requestBody = init?.body;
+    if (requestBody !== undefined && typeof requestBody !== "string") {
+      throw new Error("Этот API-запрос требует HTTP runtime");
+    }
+    const response = await App.CallAPI(init?.method || "GET", path, requestBody || "");
+    status = response.status;
+    rawBody = response.body;
+  }
+  if (status < 200 || status >= 300) {
+    let message = `API v1: HTTP ${status}`;
     try {
-      const body = (await response.json()) as { error?: string };
+      const body = JSON.parse(rawBody) as { error?: string };
       if (body.error) message = body.error;
     } catch {
       // Keep the HTTP status when an upstream proxy returned a non-JSON body.
     }
     throw new Error(message);
   }
-  if (response.status === 204) return undefined as T;
-  return response.json() as Promise<T>;
+  if (status === 204 || rawBody === "") return undefined as T;
+  return JSON.parse(rawBody) as T;
 }
 
 export async function searchV1(
@@ -388,6 +403,14 @@ async function playbackCommandV1(path: string, body?: unknown): Promise<void> {
 
 export function playbackPlayV1(trackId: string, streamUrl: string, positionS = 0): Promise<void> {
   return playbackCommandV1("/v1/playback/play", { trackId, streamUrl, positionS });
+}
+
+export function queueLocalAudioAnalysisV1(track: Track, streamUrl: string): Promise<void> {
+  return request<void>("/v1/intelligence/audio/stream", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ track: toBackendTrack(track), streamUrl }),
+  }).then(() => undefined);
 }
 
 export function playbackPauseV1(): Promise<void> {

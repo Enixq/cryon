@@ -1,13 +1,9 @@
-import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { FolderOpen, Check, CircleHelp, Download, RefreshCw, Music2, Link2, SlidersHorizontal, Settings2, Activity, Trash2, ChevronDown, ChevronUp } from "lucide-react";
-import { cn } from "../../shared/lib/cn";
-import { ServiceIcon } from "../../shared/ui/ServiceIcon";
+import { useEffect, useState } from "react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { hasNativeAndroidPlayer } from "../../shared/lib/nativeAndroidPlayer";
-import type { SourceId, Track } from "../../shared/types";
-import { apiV1BaseUrl, hasApiV1Runtime, spotifyFileImportV1 } from "../../shared/api/v1";
+import { apiV1BaseUrl } from "../../shared/api/v1";
 import { Section } from "./SettingsControls";
-import { getSetting, setSetting, setYandexToken, yandexTokenConnected, startYandexLogin, onYandexConnected, setLastFMKey, lastfmConnected, resetAllData, setSpotifyCredentials, spotifyConnected, setSoundCloudClientID, soundcloudConnected, setYouTubeAPIKey, youtubeConnected, importFavorites, importSpotifyLibraryExport, previewSpotifyLibraryExport, startSpotifyLogin, listAccountConnections, setOAuthApplicationConfig, type FavoritesImportResult } from "../../shared/api/client";
+import { resetAllData } from "../../shared/api/client";
 
 export function UpdateSection() {
   const [state, setState] = useState<"idle" | "checking" | "downloading">("idle");
@@ -23,7 +19,9 @@ export function UpdateSection() {
     setState("checking");
     setMessage("");
     try {
-      const response = await fetch(apiV1BaseUrl() + "/v1/system/update");
+      const base = apiV1BaseUrl();
+      if (!base) return;
+      const response = await fetch(base + "/v1/system/update");
       const body = (await response.json()) as {
         available?: boolean;
         latest?: string;

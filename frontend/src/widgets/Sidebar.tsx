@@ -9,7 +9,7 @@ import {
   LogOut,
   UserRound,
 } from "lucide-react";
-import { NavLink, useLocation, useNavigate } from "react-router-dom";
+import { NavLink, useNavigate } from "react-router-dom";
 import { useEffect, useState } from "react";
 import { requestAccountLogin } from "../shared/lib/profileSession";
 import { cn } from "../shared/lib/cn";
@@ -27,15 +27,8 @@ const navItems = [
   { to: "/search", label: "Поиск", icon: Search },
   { to: "/library", label: "Моя музыка", icon: Library },
 ];
-const musicViews = [
-  { to: "/library", label: "Коллекция" },
-  { to: "/playlists", label: "Плейлисты" },
-  { to: "/history", label: "История" },
-];
-
 export function Sidebar() {
   const navigate = useNavigate();
-  const location = useLocation();
   const [account, setAccount] = useState<LocalAccount | null>(null);
   const [profileOpen, setProfileOpen] = useState(false);
   const [accountError, setAccountError] = useState("");

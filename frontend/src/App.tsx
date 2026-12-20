@@ -3,7 +3,7 @@ import { lazy, Suspense, useEffect, useState } from "react";
 import { currentAccount } from "./shared/api/client";
 import { AuthPage } from "./pages/AuthPage";
 import { AppLayout } from "./widgets/AppLayout";
-import { apiV1BaseUrl, hasApiV1Runtime } from "./shared/api/v1";
+import { apiV1BaseUrl } from "./shared/api/v1";
 
 const HomePage = lazy(async () => ({ default: (await import("./pages/HomePage")).HomePage }));
 const SearchPage = lazy(async () => ({ default: (await import("./pages/SearchPage")).SearchPage }));
@@ -30,9 +30,6 @@ const HistoryPage = lazy(async () => ({
 const SettingsPage = lazy(async () => ({
   default: (await import("./pages/SettingsPage")).SettingsPage,
 }));
-const ServicesPage = lazy(async () => ({
-  default: (await import("./pages/ServicesPage")).ServicesPage,
-}));
 const CollectionPage = lazy(() => import("./pages/CollectionPage"));
 const SmartPlaylistPage = lazy(() => import("./pages/SmartPlaylistPage"));
 const SavedCollectionPage = lazy(() => import("./pages/SavedCollectionPage"));
@@ -55,16 +52,17 @@ function App() {
   useEffect(() => {
     void (async () => {
       try {
-        if (hasApiV1Runtime()) {
-          const response = await fetch(apiV1BaseUrl() + "/v1/system/health");
+        const apiBase = apiV1BaseUrl();
+        if (apiBase) {
+          const response = await fetch(apiBase + "/v1/system/health");
           if (!response.ok) {
             const body = (await response.json()) as { error?: string };
             throw new Error(body.error || "Не удалось открыть библиотеку Cryon");
           }
         }
         const account = await currentAccount();
-        if (account && hasApiV1Runtime()) {
-          const response = await fetch(apiV1BaseUrl() + "/v1/listening/profile");
+        if (account && apiBase) {
+          const response = await fetch(apiBase + "/v1/listening/profile");
           if (response.ok) {
             const profile = (await response.json()) as { id: string };
             localStorage.setItem("cryon.activeProfile", profile.id);

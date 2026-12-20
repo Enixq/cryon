@@ -7,6 +7,9 @@ export type AccentColor =
   "violet" | "cyan" | "pink" | "orange" | "rose" | "amber" | "slate" | "emerald";
 
 export interface Track {
+  sourceTitle?: string;
+  titleNormalizationSource?: string;
+  titleNormalizationConfidence?: number;
   versionInfo?: VersionInfo;
   discoverySources?: string[];
   playbackReason?: string;

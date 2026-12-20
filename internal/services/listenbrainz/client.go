@@ -12,14 +12,19 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
-const defaultBaseURL = "https://labs.api.listenbrainz.org"
+const defaultBaseURL = "https://api.listenbrainz.org"
 
 type Client struct {
-	httpClient *http.Client
-	baseURL    string
+	httpClient  *http.Client
+	baseURL     string
+	userName    string
+	token       string
+	mu          sync.Mutex
+	lastRequest time.Time
 }
 
 type Recording struct {
@@ -44,36 +49,124 @@ type Tag struct {
 }
 
 func New(baseURL string) *Client {
+	return NewWithCredentials(baseURL, "", "")
+}
+
+func NewWithCredentials(baseURL, userName, token string) *Client {
 	baseURL = strings.TrimRight(strings.TrimSpace(baseURL), "/")
 	if baseURL == "" {
 		baseURL = defaultBaseURL
 	}
-	return &Client{httpClient: &http.Client{Timeout: 12 * time.Second}, baseURL: baseURL}
+	return &Client{
+		httpClient: &http.Client{Timeout: 12 * time.Second},
+		baseURL:    baseURL,
+		userName:   strings.TrimSpace(userName),
+		token:      strings.TrimSpace(token),
+	}
 }
 
 func (c *Client) Available() bool { return c != nil && c.baseURL != "" }
 
+func (c *Client) HasCredentials() bool {
+	return c != nil && strings.TrimSpace(c.userName) != "" && strings.TrimSpace(c.token) != ""
+}
+
+func (c *Client) DiscoveryAvailable() bool {
+	return c != nil && c.Available() && (!c.usesPublicAPI() || c.HasCredentials())
+}
+
+func (c *Client) Health(ctx context.Context) error {
+	if !c.Available() {
+		return fmt.Errorf("ListenBrainz: клиент не настроен")
+	}
+	body, err := c.get(ctx, "/1/search/users", url.Values{"search_term": {"Cryon"}})
+	if err != nil {
+		return err
+	}
+	if !json.Valid(body) {
+		return fmt.Errorf("ListenBrainz: ответ не является JSON")
+	}
+	if c.HasCredentials() {
+		body, err = c.get(ctx, "/1/validate-token", nil)
+		if err != nil {
+			return fmt.Errorf("ListenBrainz: токен не прошёл проверку: %w", err)
+		}
+		var validation struct {
+			Valid   bool   `json:"valid"`
+			Message string `json:"message"`
+		}
+		if err := json.Unmarshal(body, &validation); err != nil {
+			return fmt.Errorf("ListenBrainz: ответ проверки токена не является JSON")
+		}
+		if !validation.Valid {
+			message := strings.TrimSpace(validation.Message)
+			if message == "" {
+				message = "токен недействителен"
+			}
+			return fmt.Errorf("ListenBrainz: %s", message)
+		}
+	}
+	return nil
+}
+
 func (c *Client) SimilarRecordings(ctx context.Context, recordingMBID string, limit int) ([]Recording, error) {
-	return c.recordings(ctx, "/1/labs/similar-recordings", url.Values{"recording_mbids": {recordingMBID}}, limit)
+	if !c.usesPublicAPI() {
+		return c.recordings(ctx, "/1/labs/similar-recordings", url.Values{"recording_mbids": {recordingMBID}}, limit)
+	}
+	return c.recommendationRecordings(ctx, limit)
 }
 
 func (c *Client) SimilarArtists(ctx context.Context, artistMBID string, limit int) ([]Artist, error) {
-	return c.artists(ctx, "/1/labs/similar-artists", url.Values{"artist_mbids": {artistMBID}}, limit)
+	if !c.usesPublicAPI() {
+		return c.artists(ctx, "/1/labs/similar-artists", url.Values{"artist_mbids": {artistMBID}}, limit)
+	}
+	return c.recommendationArtists(ctx, "", limit)
 }
 
 func (c *Client) SimilarArtistsByName(ctx context.Context, artist string, limit int) ([]Artist, error) {
-	return c.artists(ctx, "/1/labs/similar-artists", url.Values{"artist_name": {artist}}, limit)
+	if !c.usesPublicAPI() {
+		return c.artists(ctx, "/1/labs/similar-artists", url.Values{"artist_name": {artist}}, limit)
+	}
+	return c.recommendationArtists(ctx, artist, limit)
 }
 
 func (c *Client) SearchRecordings(ctx context.Context, query string, limit int) ([]Recording, error) {
-	return c.recordings(ctx, "/1/search/recording", url.Values{"query": {query}}, limit)
+	if !c.usesPublicAPI() {
+		return c.recordings(ctx, "/1/search/recording", url.Values{"query": {query}}, limit)
+	}
+	recordings, err := c.recommendationRecordings(ctx, limit)
+	if err != nil {
+		return nil, err
+	}
+	query = normalize(query)
+	if query == "" {
+		return recordings, nil
+	}
+	out := make([]Recording, 0, len(recordings))
+	for _, recording := range recordings {
+		artist := normalize(recording.Artist)
+		if artist == query || strings.Contains(artist, query) || strings.Contains(query, artist) {
+			out = append(out, recording)
+		}
+	}
+	return out, nil
 }
 
 func (c *Client) RecordingMBIDLookup(ctx context.Context, artist, title string) ([]Recording, error) {
-	return c.recordings(ctx, "/1/metadata/lookup", url.Values{"artist_name": {artist}, "recording_name": {title}}, 5)
+	if !c.usesPublicAPI() {
+		return c.recordings(ctx, "/1/metadata/lookup", url.Values{"artist_name": {artist}, "recording_name": {title}}, 5)
+	}
+	return nil, fmt.Errorf("ListenBrainz: поиск по имени больше не поддерживается API, нужен Recording MBID")
 }
 
 func (c *Client) TagSimilarity(ctx context.Context, tag string, limit int) ([]Tag, error) {
+	if !c.usesPublicAPI() {
+		return c.tagSimilarity(ctx, tag, limit)
+	}
+	return nil, fmt.Errorf("ListenBrainz: tag similarity больше не поддерживается публичным API")
+}
+
+func (c *Client) tagSimilarity(ctx context.Context, tag string, limit int) ([]Tag, error) {
 	values := url.Values{"tag": {tag}}
 	if limit > 0 {
 		values.Set("limit", strconv.Itoa(limit))
@@ -110,6 +203,10 @@ func (c *Client) TagSimilarity(ctx context.Context, tag string, limit int) ([]Ta
 		}
 	}
 	return out, nil
+}
+
+func (c *Client) usesPublicAPI() bool {
+	return c != nil && strings.EqualFold(strings.TrimRight(c.baseURL, "/"), defaultBaseURL)
 }
 
 func (c *Client) recordings(ctx context.Context, path string, values url.Values, limit int) ([]Recording, error) {
@@ -199,6 +296,21 @@ func (c *Client) get(ctx context.Context, path string, values url.Values) ([]byt
 	if !c.Available() {
 		return nil, fmt.Errorf("ListenBrainz: клиент не настроен")
 	}
+	c.mu.Lock()
+	wait := time.Second - time.Since(c.lastRequest)
+	if wait > 0 {
+		timer := time.NewTimer(wait)
+		c.mu.Unlock()
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return nil, ctx.Err()
+		case <-timer.C:
+		}
+		c.mu.Lock()
+	}
+	c.lastRequest = time.Now()
+	c.mu.Unlock()
 	endpoint, err := url.Parse(c.baseURL + "/" + strings.TrimLeft(path, "/"))
 	if err != nil {
 		return nil, err
@@ -209,6 +321,10 @@ func (c *Client) get(ctx context.Context, path string, values url.Values) ([]byt
 		return nil, err
 	}
 	req.Header.Set("Accept", "application/json")
+	req.Header.Set("User-Agent", "Cryon2/0.2 (https://github.com/Enixq/cryon)")
+	if c.token != "" {
+		req.Header.Set("Authorization", "Token "+c.token)
+	}
 	response, err := c.httpClient.Do(req)
 	if err != nil {
 		return nil, err
@@ -221,7 +337,129 @@ func (c *Client) get(ctx context.Context, path string, values url.Values) ([]byt
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		return nil, fmt.Errorf("ListenBrainz: HTTP %d: %s", response.StatusCode, strings.TrimSpace(string(body)))
 	}
+	if response.StatusCode == http.StatusNoContent {
+		return nil, nil
+	}
 	return body, nil
+}
+
+func (c *Client) recommendationRecordings(ctx context.Context, limit int) ([]Recording, error) {
+	if !c.HasCredentials() {
+		return nil, fmt.Errorf("ListenBrainz: для персональных рекомендаций укажите имя пользователя и токен")
+	}
+	if limit <= 0 {
+		limit = 20
+	}
+	raw, err := c.get(ctx, "/1/cf/recommendation/user/"+url.PathEscape(c.userName)+"/recording", url.Values{"count": {strconv.Itoa(limit)}})
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	var response struct {
+		Payload struct {
+			MBIDs []struct {
+				RecordingMBID string  `json:"recording_mbid"`
+				Score         float64 `json:"score"`
+			} `json:"mbids"`
+		} `json:"payload"`
+	}
+	if err := json.Unmarshal(raw, &response); err != nil {
+		return nil, err
+	}
+	if len(response.Payload.MBIDs) == 0 {
+		return nil, nil
+	}
+
+	mbids := make([]string, 0, len(response.Payload.MBIDs))
+	scores := make(map[string]float64, len(response.Payload.MBIDs))
+	for _, item := range response.Payload.MBIDs {
+		mbid := strings.TrimSpace(item.RecordingMBID)
+		if mbid == "" {
+			continue
+		}
+		mbids = append(mbids, mbid)
+		scores[mbid] = item.Score
+	}
+	if len(mbids) == 0 {
+		return nil, nil
+	}
+
+	metadataRaw, err := c.get(ctx, "/1/metadata/recording/", url.Values{
+		"recording_mbids": {strings.Join(mbids, ",")},
+		"inc":             {"artist"},
+	})
+	if err != nil {
+		return nil, err
+	}
+	var metadata map[string]struct {
+		Recording struct {
+			Name   string `json:"name"`
+			Length int    `json:"length"`
+		} `json:"recording"`
+		Artist struct {
+			Name    string `json:"name"`
+			Artists []struct {
+				MBID string `json:"artist_mbid"`
+			} `json:"artists"`
+		} `json:"artist"`
+	}
+	if err := json.Unmarshal(metadataRaw, &metadata); err != nil {
+		return nil, err
+	}
+
+	out := make([]Recording, 0, len(mbids))
+	for rank, mbid := range mbids {
+		item, ok := metadata[mbid]
+		if !ok || strings.TrimSpace(item.Recording.Name) == "" || strings.TrimSpace(item.Artist.Name) == "" {
+			continue
+		}
+		artistMBID := ""
+		if len(item.Artist.Artists) > 0 {
+			artistMBID = strings.TrimSpace(item.Artist.Artists[0].MBID)
+		}
+		score := scores[mbid]
+		if score == 0 {
+			score = rankScore(rank + 1)
+		}
+		out = append(out, Recording{
+			MBID:       mbid,
+			Title:      strings.TrimSpace(item.Recording.Name),
+			Artist:     strings.TrimSpace(item.Artist.Name),
+			ArtistMBID: artistMBID,
+			Score:      score,
+			Rank:       rank + 1,
+		})
+	}
+	return out, nil
+}
+
+func (c *Client) recommendationArtists(ctx context.Context, exclude string, limit int) ([]Artist, error) {
+	recordings, err := c.recommendationRecordings(ctx, limit*2)
+	if err != nil {
+		return nil, err
+	}
+	exclude = normalize(exclude)
+	seen := make(map[string]bool)
+	out := make([]Artist, 0, len(recordings))
+	for _, recording := range recordings {
+		name := strings.TrimSpace(recording.Artist)
+		key := normalize(name)
+		if key == "" || key == exclude || seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, Artist{MBID: recording.ArtistMBID, Name: name, Score: recording.Score, Rank: len(out) + 1})
+		if limit > 0 && len(out) >= limit {
+			break
+		}
+	}
+	return out, nil
+}
+
+func normalize(value string) string {
+	return strings.Join(strings.Fields(strings.ToLower(strings.TrimSpace(value))), " ")
 }
 
 func rowsFromPayload(raw []byte, keys ...string) ([]json.RawMessage, error) {

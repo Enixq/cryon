@@ -89,6 +89,17 @@ func workTitle(title string) string {
 		}
 		title = strings.TrimSpace(title[:parts[0]])
 	}
+	words := strings.Fields(title)
+	for start := 1; start < len(words); start++ {
+		suffix := strings.Join(words[start:], " ")
+		for _, word := range strings.Fields(strings.ToLower(suffix)) {
+			if word == "remix" {
+				title = strings.Join(words[:start], " ")
+				start = len(words)
+				break
+			}
+		}
+	}
 	return recordingTitle(title)
 }
 func WorkID(t domain.Track) string {

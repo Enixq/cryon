@@ -11,6 +11,7 @@ import {
 } from "./settings/SourceConnections";
 import { MusicSourcesSettings } from "../shared/ui/MusicSourcesSettings";
 import { MusicDiscoveryDiagnostics } from "../shared/ui/MusicDiscoveryDiagnostics";
+import { IntegrationDiagnostics } from "../shared/ui/IntegrationDiagnostics";
 import {
   CircleHelp,
   Download,
@@ -34,6 +35,7 @@ import { ServiceIcon } from "../shared/ui/ServiceIcon";
 import { VKWebConnection } from "../shared/ui/VKWebConnection";
 import { RecommendationSettings } from "../shared/ui/RecommendationSettings";
 import { IntelligenceSettings } from "../shared/ui/IntelligenceSettings";
+import { IntegrationSettings } from './settings/IntegrationSettings';
 import { SettingsCatalog, SettingsPanelHeader } from "./settings/SettingsNavigation";
 import {
   findSettingsCategory,
@@ -526,6 +528,15 @@ export function SettingsPage() {
             </SettingsDisclosure>,
           )}
           {group(
+            "integrations",
+            <SettingsDisclosure
+              title="ListenBrainz, MusicBrainz и AudioMuse"
+              description="Подключение музыкальных интеграций без переменных окружения"
+              defaultOpen={panel === "integrations"}
+            >
+              <IntegrationSettings />
+            </SettingsDisclosure>,
+          )}          {group(
             "lastfm",
             <SettingsDisclosure
               title="Дополнительные музыкальные рекомендации"
@@ -639,6 +650,7 @@ export function SettingsPage() {
 
       {activeCategory.id === "diagnostics" && (
         <>
+          {group("system", <IntegrationDiagnostics />)}
           {group(
             "sources",
             <Section

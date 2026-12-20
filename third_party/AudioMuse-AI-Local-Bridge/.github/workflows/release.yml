@@ -1,0 +1,127 @@
+name: Release
+
+# Run it from the Actions tab, without inputs. It takes the highest vN tag and adds one
+# (v1, v2, v3 ...), builds the apps for macOS, Windows and Linux and publishes a release.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.next.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: next
+        run: |
+          last=$(git tag --list 'v*' | sed -n 's/^v\([0-9][0-9]*\)$/\1/p' | sort -n | tail -n 1)
+          tag="v$(( ${last:-0} + 1 ))"
+          echo "Next version: $tag"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: go vet ./... && go test ./...
+
+  macos:
+    needs: [version, test]
+    runs-on: macos-latest
+    env:
+      TAG: ${{ needs.version.outputs.tag }}
+      # The oldest macOS the app runs on, the same as LSMinimumSystemVersion in Info.plist.
+      # Without it the C compiler uses the macOS version of the GitHub machine (26 or newer)
+      # and older Macs say "You can't use this version of the application". The CGO flags
+      # also keep Go from reusing cached C objects built for another version.
+      MACOSX_DEPLOYMENT_TARGET: "12.0"
+      CGO_CFLAGS: -O2 -g -mmacosx-version-min=12.0
+      CGO_LDFLAGS: -mmacosx-version-min=12.0
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Build the app (Apple Silicon and Intel in one)
+        run: |
+          pkg="dist/AudioMuse-AI-Local-Bridge-$TAG-macos"
+          app="$pkg/AudioMuse-AI Local Bridge.app"
+          mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+          for arch in arm64 amd64; do
+            CGO_ENABLED=1 GOARCH=$arch go build -trimpath -ldflags "-s -w -X main.version=$TAG" -o "dist/bin-$arch" .
+          done
+          lipo -create -output "$app/Contents/MacOS/AudioMuse-AI-Local-Bridge" dist/bin-arm64 dist/bin-amd64
+          # Stop here if the program would not open on macOS 12.
+          for a in arm64 x86_64; do
+            minos=$(otool -arch $a -l "$app/Contents/MacOS/AudioMuse-AI-Local-Bridge" | awk '/LC_BUILD_VERSION/{f=1} f&&/minos/{print $2; exit}')
+            echo "$a: needs macOS $minos or newer"
+            if [ "$minos" != "$MACOSX_DEPLOYMENT_TARGET" ]; then echo "Wrong minimum macOS version"; exit 1; fi
+          done
+          sed "s/VERSION/${TAG#v}/g" assets/Info.plist > "$app/Contents/Info.plist"
+          cp assets/AppIcon.icns "$app/Contents/Resources/"
+          codesign --force --sign - "$app"
+          # How to approve the unsigned app, like the AudioMuse-AI macOS app.
+          cp README.md assets/README-macOS.txt "$pkg/"
+          ditto -c -k --keepParent "$pkg" "$pkg.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: dist/*.zip
+
+  windows-linux:
+    needs: [version, test]
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ needs.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Build
+        run: |
+          name=AudioMuse-AI-Local-Bridge
+          # The logo as the icon of the Windows .exe file.
+          go run github.com/akavel/rsrc@v0.10.2 -ico assets/icon.ico -arch amd64 -o rsrc_windows_amd64.syso
+          for target in windows/amd64 linux/amd64 linux/arm64; do
+            os=${target%/*}; arch=${target#*/}; ext=""; gui=""
+            # A Windows app without a console window: the log goes to the file.
+            if [ "$os" = windows ]; then ext=.exe; gui="-H windowsgui"; fi
+            dir="dist/$name-$TAG-$os-$arch"
+            mkdir -p "$dir"
+            CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath \
+              -ldflags "-s -w $gui -X main.version=$TAG" -o "$dir/$name$ext" .
+            cp README.md "$dir/"
+            (cd dist && zip -qr "$name-$TAG-$os-$arch.zip" "$name-$TAG-$os-$arch")
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-linux
+          path: dist/*.zip
+
+  release:
+    needs: [version, macos, windows-linux]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.version.outputs.tag }}
+        run: |
+          gh release create "$TAG" dist/*.zip --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "AudioMuse-AI Local Bridge $TAG" --generate-notes

@@ -30,6 +30,10 @@ export function AssetHandler() {
   return window['go']['main']['App']['AssetHandler']();
 }
 
+export function CallAPI(arg1, arg2, arg3) {
+  return window['go']['main']['App']['CallAPI'](arg1, arg2, arg3);
+}
+
 export function ClearHistory() {
   return window['go']['main']['App']['ClearHistory']();
 }
@@ -194,6 +198,10 @@ export function GetAudioStream(arg1, arg2) {
   return window['go']['main']['App']['GetAudioStream'](arg1, arg2);
 }
 
+export function GetIntegrationSettings() {
+  return window['go']['main']['App']['GetIntegrationSettings']();
+}
+
 export function GetLocalCover(arg1) {
   return window['go']['main']['App']['GetLocalCover'](arg1);
 }
@@ -228,6 +236,10 @@ export function ImportSpotifyLibraryExport(arg1) {
 
 export function InstallUpdate() {
   return window['go']['main']['App']['InstallUpdate']();
+}
+
+export function IntelligenceDiagnostics(arg1) {
+  return window['go']['main']['App']['IntelligenceDiagnostics'](arg1);
 }
 
 export function IntelligenceStatus() {
@@ -418,6 +430,10 @@ export function ResetAllData() {
   return window['go']['main']['App']['ResetAllData']();
 }
 
+export function ResetAudioMuseSettings() {
+  return window['go']['main']['App']['ResetAudioMuseSettings']();
+}
+
 export function ResolveAlbum(arg1, arg2) {
   return window['go']['main']['App']['ResolveAlbum'](arg1, arg2);
 }
@@ -446,8 +462,20 @@ export function SearchPlaylists(arg1, arg2) {
   return window['go']['main']['App']['SearchPlaylists'](arg1, arg2);
 }
 
+export function SetAudioMuseSettings(arg1, arg2, arg3, arg4, arg5) {
+  return window['go']['main']['App']['SetAudioMuseSettings'](arg1, arg2, arg3, arg4, arg5);
+}
+
 export function SetLastFMKey(arg1) {
   return window['go']['main']['App']['SetLastFMKey'](arg1);
+}
+
+export function SetListenBrainzCredentials(arg1, arg2) {
+  return window['go']['main']['App']['SetListenBrainzCredentials'](arg1, arg2);
+}
+
+export function SetMusicBrainzSettings(arg1, arg2) {
+  return window['go']['main']['App']['SetMusicBrainzSettings'](arg1, arg2);
 }
 
 export function SetOAuthApplicationConfig(arg1, arg2, arg3) {

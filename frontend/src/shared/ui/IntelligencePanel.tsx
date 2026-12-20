@@ -88,7 +88,18 @@ export function IntelligencePanel({ compact = false }: { compact?: boolean }) {
   };
   return (
     <section className="rounded-2xl border border-purple-400/20 bg-purple-500/5 p-4 text-sm">
-      <div className="font-semibold text-white">Cryon DJ · {label}</div>
+      <div className="text-xs font-semibold uppercase tracking-[.18em] text-purple-300">Cryon DJ</div>
+      <h2 className="mt-2 text-xl font-semibold text-white">Музыка под твой вкус</h2>
+      <p className="mt-1 max-w-2xl text-slate-400">
+        {preparing || ["failed", "cancelled"].includes(job?.stage ?? "")
+          ? label
+          : "Подобрали продолжение на основе твоих предпочтений и последних прослушиваний."}
+      </p>
+      {view?.tracks && !preparing && (
+        <p className="mt-3 font-medium text-purple-200">
+          {pluralWithCount(view.tracks.length, "композиция подобрана", "композиции подобрано", "композиций подобрано")}
+        </p>
+      )}
       {preparing && remaining !== undefined && Number.isFinite(remaining) && (
         <p role="status" className="mt-1 text-slate-400">
           {remaining > 0
@@ -99,33 +110,26 @@ export function IntelligencePanel({ compact = false }: { compact?: boolean }) {
             : ""}
         </p>
       )}
-      {job?.stage && (
-        <p className="mt-1 text-slate-400">
-          Стратегия:{" "}
-          {job.strategySource === "model"
-            ? "AI"
-            : job.strategySource === "cache"
-              ? "сохранённый план AI"
-              : "Cryon"}{" "}
-          · запросов к модели в задаче: {job.llmCalls ?? 0} · ранжирование в Go
-        </p>
-      )}
-      {job?.warning && <p className="mt-2 text-slate-400">{job.warning}</p>}
-      {view?.updatedAt && (
-        <p className="mt-1 text-slate-400">
-          {job?.jobId && job.jobId !== view.jobId ? "Предыдущая подборка" : "Cryon DJ"} ·{" "}
-          {pluralWithCount(view.tracks.length, "трек", "трека", "треков")} ·{" "}
-          {new Date(view.updatedAt).toLocaleString()}
-        </p>
-      )}
-      {active && (
-        <p className="mt-1 text-slate-400">
-          {status.model} · сегодня {status.usedToday}/{status.dailySegments} попыток ·{" "}
-          {status.tokensToday} токенов
-        </p>
-      )}
       {diagnostic && diagnostic.stage && (
-        <div className="mt-2 text-slate-400">
+        <details className="mt-4 rounded-xl border border-white/10 bg-black/10 px-3 py-2 text-slate-400">
+          <summary className="cursor-pointer font-medium text-slate-300">Подробнее о подборе</summary>
+          <div className="mt-3">
+          {job?.stage && (
+            <p>
+              Стратегия: {job.strategySource === "model" ? "AI" : job.strategySource === "cache" ? "сохранённый план AI" : "Cryon"} · запросов к модели: {job.llmCalls ?? 0} · ранжирование Cryon
+            </p>
+          )}
+          {job?.warning && <p className="mt-2">{job.warning}</p>}
+          {view?.updatedAt && (
+            <p className="mt-1">
+              {job?.jobId && job.jobId !== view.jobId ? "Предыдущая подборка" : "Cryon DJ"} · {new Date(view.updatedAt).toLocaleString()}
+            </p>
+          )}
+          {active && (
+            <p className="mt-1">
+              {status.model} · сегодня {status.usedToday}/{status.dailySegments} попыток · {status.tokensToday} токенов
+            </p>
+          )}
           Итерация: {diagnostic.iteration ?? 1} · найдено: {diagnostic.found} · допущено к оценке:{" "}
           {diagnostic.candidates} · отбор Cryon: {diagnostic.localAdmitted ?? "—"} · отбор AI: не
           используется · в результате: {diagnostic.selected}
@@ -250,7 +254,8 @@ export function IntelligencePanel({ compact = false }: { compact?: boolean }) {
               ))}
             </details>
           )}
-        </div>
+          </div>
+        </details>
       )}
       <div className="mt-3 flex flex-wrap gap-3">
         {status ? (

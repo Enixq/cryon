@@ -41,3 +41,20 @@ func TestRecordingGroupsRespectVersionsISRCAndDuration(t *testing.T) {
 		t.Fatal("same title other artist merged")
 	}
 }
+
+func TestWorkEquivalentCollapsesRemixLabelsButKeepsArtistsSeparate(t *testing.T) {
+	first := domain.Track{Title: "Ay (W2D Remix)", Artists: []string{"10AGE", "Ramil'"}}
+	second := domain.Track{Title: "Ay (REMIX SANIMANY)", Artists: []string{"10AGE", "Ramil'"}}
+	other := domain.Track{Title: "Ay (REMIX SANIMANY)", Artists: []string{"Другой артист"}}
+	if !WorkEquivalent(first, second) {
+		t.Fatal("разные названия одного ремикса должны считаться одним произведением")
+	}
+	if WorkEquivalent(first, other) {
+		t.Fatal("одинаковое название у другого исполнителя не должно склеиваться")
+	}
+	index := &WorkIndex{}
+	index.Add(first)
+	if !index.Contains(second) {
+		t.Fatal("WorkIndex не нашёл второй вариант произведения")
+	}
+}

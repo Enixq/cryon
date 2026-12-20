@@ -50,6 +50,24 @@ describe("mapTrack", () => {
     expect(mapTrack(backendTrack()).accent).toBe(mapTrack(backendTrack()).accent);
   });
 
+  it("показывает нормализованный заголовок и сохраняет исходные данные", () => {
+    const track = mapTrack(
+      backendTrack({
+        title: "#Guf #Ураган ТЕКСТ ПЕСНИ",
+        displayTitle: "Ураган",
+        sourceTitle: "#Guf #Ураган ТЕКСТ ПЕСНИ",
+        titleNormalizationSource: "trackmeta",
+        titleNormalizationConfidence: 0.9,
+      }),
+    );
+    expect(track.title).toBe("Ураган");
+    expect(track.sourceTitle).toContain("ТЕКСТ");
+    expect(track.titleNormalizationSource).toBe("trackmeta");
+    expect(track.titleNormalizationConfidence).toBe(0.9);
+    expect(toBackendTrack(track).displayTitle).toBe("Ураган");
+    expect(toBackendTrack(track).sourceTitle).toContain("ТЕКСТ");
+  });
+
   it("неизвестный источник трактуется как local", () => {
     expect(mapTrack(backendTrack({ service: "tidal" })).source).toBe("local");
   });

@@ -125,6 +125,26 @@ func (e *Engine) independentSources(p Profile, kind CollectionKind, limit int) [
 			return CandidatePage{Candidates: out, More: page+1 < len(anchors)}, err
 		}))
 	}
+	if kind != CollectionRadar && e.audioMuseAvailable() {
+		sources = append(sources, wrap("audiomuse", "similar_tracks", func(ctx context.Context, page int, b *RequestBudget) (CandidatePage, error) {
+			if page >= len(anchors) {
+				return CandidatePage{}, nil
+			}
+			if !b.Take() {
+				return CandidatePage{}, errRequestBudget
+			}
+			seed := anchors[page]
+			rows, err := e.audioMuseTracks(ctx, seed, max(4, limit/2))
+			out := []Candidate{}
+			for rank, t := range rows {
+				c := metadataCandidate(t, "audiomuse")
+				c.AnchorArtists = seed.Artists
+				c.Links = []intelligence.CandidateOrigin{{AnchorID: string(seed.Service) + ":" + seed.ID, AnchorArtists: seed.Artists, Strength: retrievalStrength(rank)}}
+				out = append(out, c)
+			}
+			return CandidatePage{Candidates: out, More: page+1 < len(anchors)}, err
+		}))
+	}
 	for _, provider := range []string{"deezer", "lastfm"} {
 		if provider == "deezer" && (e.deezer == nil || !e.deezer.Available()) {
 			continue
@@ -357,7 +377,7 @@ func preferWorkVersions(rows []Candidate, prefs func() identity.Preferences) []C
 	for _, c := range rows {
 		found := -1
 		for i, x := range out {
-			if identity.AlternativeRecording(c.Track, x.Track) {
+			if identity.WorkEquivalent(c.Track, x.Track) {
 				found = i
 				break
 			}

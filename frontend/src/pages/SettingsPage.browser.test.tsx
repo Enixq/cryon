@@ -62,3 +62,11 @@ it("finds individual services from settings search", () => {
   );
   client.clear();
 });
+
+it("opens the system check and exposes the full check action", async () => {
+  const client = renderSettings();
+  fireEvent.click(screen.getByRole("button", { name: /^Проверка системы/ }));
+  expect(screen.getByRole("heading", { name: "Проверка системы" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Проверить всё" })).toBeTruthy();
+  client.clear();
+});

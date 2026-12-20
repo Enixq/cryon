@@ -40,7 +40,13 @@ export function YandexTokenSection({ anchorRef }: SectionAnchorProps) {
     setDeviceError("");
     setDeviceLogin(null);
     try {
-      const response = await fetch(apiV1BaseUrl() + "/v1/auth/yandex/device/start", {
+      const base = apiV1BaseUrl();
+      if (!base) {
+        await startYandexLogin();
+        setAwaitingPaste(true);
+        return;
+      }
+      const response = await fetch(base + "/v1/auth/yandex/device/start", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: "{}",
@@ -108,7 +114,9 @@ export function YandexTokenSection({ anchorRef }: SectionAnchorProps) {
         return;
       }
       try {
-        const response = await fetch(apiV1BaseUrl() + "/v1/auth/yandex/device/poll", {
+        const base = apiV1BaseUrl();
+        if (!base) return;
+        const response = await fetch(base + "/v1/auth/yandex/device/poll", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: "{}",

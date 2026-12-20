@@ -6,6 +6,7 @@ import android.content.Intent
 import android.os.Handler
 import android.os.Looper
 import android.os.Bundle
+import android.util.Base64
 import androidx.core.content.ContextCompat
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -18,6 +19,7 @@ import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.TeeAudioProcessor
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
@@ -193,6 +195,8 @@ class CryonPlaybackService : MediaSessionService() {
     private val dislikeCommand = SessionCommand(ACTION_DISLIKE, Bundle.EMPTY)
     private val rejectedTracks = mutableSetOf<String>()
     private val feedbackWorker = Executors.newSingleThreadExecutor()
+    private val analysisWorker = Executors.newSingleThreadExecutor()
+    private val localAudioAnalyzer = LocalAudioAnalyzer(::submitLocalAudioAnalysis)
 
     private var notificationLiked = false
     private fun notificationButtons(liked: Boolean): List<CommandButton> = listOf(
@@ -228,7 +232,9 @@ class CryonPlaybackService : MediaSessionService() {
             // that first request, especially over a VPN.
             .setUpstreamDataSourceFactory(DefaultHttpDataSource.Factory().setReadTimeoutMs(120_000))
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+        val teeAudioProcessor = TeeAudioProcessor(localAudioAnalyzer)
         player = ExoPlayer.Builder(this)
+            .setRenderersFactory(CryonRenderersFactory(this, teeAudioProcessor))
             .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .setAudioAttributes(androidx.media3.common.AudioAttributes.DEFAULT, true)
@@ -465,6 +471,7 @@ class CryonPlaybackService : MediaSessionService() {
     override fun onDestroy() {
         player?.let { observeListening(it) }
         finishListening("interrupted")
+        localAudioAnalyzer.stop()
         cloudConnect.close()
         mediaSession?.let { removeSession(it) }
         mediaSession?.release()
@@ -483,6 +490,7 @@ class CryonPlaybackService : MediaSessionService() {
         radioWorker.shutdownNow()
         syncWorker.shutdownNow()
         feedbackWorker.shutdownNow()
+        analysisWorker.shutdownNow()
         latestState = ""
         super.onDestroy()
     }
@@ -868,6 +876,28 @@ class CryonPlaybackService : MediaSessionService() {
         } finally { connection.disconnect() }
     }
 
+    private fun isAnalyzableStream(track: JSONObject): Boolean {
+        val source = track.optString("source").lowercase()
+        val playableKind = track.optString("playableKind", "stream").lowercase()
+        return source != "local" && playableKind != "local" && playableKind != "file"
+    }
+
+    private fun submitLocalAudioAnalysis(track: JSONObject, pcm: ByteArray, sampleRate: Int, channels: Int) {
+        runCatching {
+            analysisWorker.execute {
+                runCatching {
+                    val body = JSONObject()
+                        .put("track", track)
+                        .put("pcmBase64", Base64.encodeToString(pcm, Base64.NO_WRAP))
+                        .put("sampleRate", sampleRate)
+                        .put("channels", channels)
+                        .put("source", "android-stream")
+                    request("/v1/intelligence/audio", body)
+                }
+            }
+        }
+    }
+
     private fun resolveItem(track: JSONObject, fallbackOnly: Boolean = false): MediaItem {
         val input = backendTrack(track)
         val resolved = try {
@@ -1035,7 +1065,12 @@ class CryonPlaybackService : MediaSessionService() {
                 result.onSuccess { item ->
                     val resolvedIndex = queue.indexOfFirst { it.optString("id") == spec.optString("id") }
                     if (resolvedIndex < 0) { pendingTrackId = ""; return@onSuccess }
-                    val shouldPlay = keepPlaying; queueIndex = resolvedIndex; p.setMediaItem(item, positionMs); p.prepare(); if (shouldPlay) p.play() else p.pause()
+                    val shouldPlay = keepPlaying
+                    queueIndex = resolvedIndex
+                    if (isAnalyzableStream(spec)) localAudioAnalyzer.begin(backendTrack(spec)) else localAudioAnalyzer.stop()
+                    p.setMediaItem(item, positionMs)
+                    p.prepare()
+                    if (shouldPlay) p.play() else p.pause()
                 }
                     .onFailure { pendingTrackId = ""; publishState(STATE_ERROR, it.message) }
             }

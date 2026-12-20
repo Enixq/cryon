@@ -141,6 +141,30 @@ export type DJStatus = {
   updatedAt?: string;
   trackCount: number;
 };
+export type IntelligenceDiagnostics = {
+  checkedAt: string;
+  dj: DJStatus;
+  sources: Array<{
+    id: string;
+    connected: boolean;
+    level: "ok" | "limited" | "off" | string;
+    error?: string;
+  }>;
+  audioMuse: {
+    configured: boolean;
+    reachable: boolean;
+    health: boolean;
+    openapi: boolean;
+    state: "not_configured" | "ready" | "error" | string;
+    message: string;
+    capabilities?: {
+      hasFeatures: boolean;
+      hasSimilar: boolean;
+      hasSongPath: boolean;
+      hasHealth: boolean;
+    };
+  };
+};
 let sessionId = "";
 let generation = 0;
 let enabled = false;
@@ -153,6 +177,9 @@ export async function getDJStatus(): Promise<DJStatus> {
   const status = await request<DJStatus>("/v1/intelligence/config");
   enabled = status.enabled;
   return status;
+}
+export function getIntelligenceDiagnostics(): Promise<IntelligenceDiagnostics> {
+  return request("/v1/intelligence/diagnostics");
 }
 export async function saveDJConfig(value: {
   enabled: boolean;

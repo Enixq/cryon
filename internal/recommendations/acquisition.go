@@ -525,6 +525,23 @@ func (e *Engine) collectionSources(p Profile, kind CollectionKind, limit int) []
 			return CandidatePage{out, page+1 < len(anchors)}, err
 		}))
 	}
+	if e.audioMuseAvailable() && len(anchors) > 0 {
+		sources = append(sources, wrap("audiomuse", func(ctx context.Context, page int, b *RequestBudget) (CandidatePage, error) {
+			if page >= len(anchors) {
+				return CandidatePage{}, nil
+			}
+			if !b.Take() {
+				return CandidatePage{}, errRequestBudget
+			}
+			seed := anchors[page]
+			rows, err := e.audioMuseTracks(ctx, seed, max(4, limit/2))
+			out := []Candidate{}
+			for rank, t := range rows {
+				out = append(out, Candidate{Track: t, AnchorArtists: seed.Artists, Links: []intelligence.CandidateOrigin{{AnchorID: string(seed.Service) + ":" + seed.ID, AnchorArtists: seed.Artists, Strength: retrievalStrength(rank)}}})
+			}
+			return CandidatePage{out, page+1 < len(anchors)}, err
+		}))
+	}
 	if len(p.seeds) > 0 {
 		providers := []string{"catalog"}
 		if e.djSources != nil && e.djSearch != nil {

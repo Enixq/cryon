@@ -321,6 +321,7 @@ type yaTrack struct {
 	Title          string      `json:"title"`
 	DurationMs     int         `json:"durationMs"`
 	CoverURI       string      `json:"coverUri"`
+	OgImage        string      `json:"ogImage"`
 	Available      bool        `json:"available"`
 	Artists        []struct {
 		Name string `json:"name"`
@@ -333,6 +334,8 @@ type yaTrackAlbum struct {
 	Title       string      `json:"title"`
 	ReleaseDate string      `json:"releaseDate"`
 	Genre       string      `json:"genre"`
+	CoverURI    string      `json:"coverUri"`
+	OgImage     string      `json:"ogImage"`
 }
 
 func (t yaTrack) toDomain() domain.Track {
@@ -356,6 +359,10 @@ func (t yaTrack) toDomain() domain.Track {
 	album, releaseDate, genre := "", "", ""
 	if len(t.Albums) > 0 {
 		album, releaseDate, genre = t.Albums[0].Title, t.Albums[0].ReleaseDate, t.Albums[0].Genre
+	}
+	coverURI := firstNonEmpty(t.CoverURI, t.OgImage)
+	if len(t.Albums) > 0 {
+		coverURI = firstNonEmpty(coverURI, t.Albums[0].CoverURI, t.Albums[0].OgImage)
 	}
 
 	// ID трека для стрима кодируем как "trackID:albumID" — download-info
@@ -381,7 +388,7 @@ func (t yaTrack) toDomain() domain.Track {
 		ReleaseDate:  releaseDate,
 		Genre:        genre,
 		DurationMs:   t.DurationMs,
-		ArtworkURL:   normalizeCover(t.CoverURI),
+		ArtworkURL:   normalizeCover(coverURI),
 		ExternalURL:  externalURL(t.ID.String(), t.Albums),
 		PlayableKind: kind,
 	}
@@ -390,10 +397,18 @@ func (t yaTrack) toDomain() domain.Track {
 // normalizeCover разворачивает шаблон обложки Yandex (содержит "%%")
 // в конкретный URL размером 400x400.
 func normalizeCover(coverURI string) string {
+	coverURI = strings.TrimSpace(coverURI)
 	if coverURI == "" {
 		return ""
 	}
-	return "https://" + strings.Replace(coverURI, "%%", "400x400", 1)
+	coverURI = strings.ReplaceAll(coverURI, "%%", "400x400")
+	if strings.HasPrefix(coverURI, "//") {
+		return "https:" + coverURI
+	}
+	if strings.HasPrefix(coverURI, "http://") || strings.HasPrefix(coverURI, "https://") {
+		return coverURI
+	}
+	return "https://" + strings.TrimPrefix(coverURI, "//")
 }
 
 func externalURL(trackID string, albums []yaTrackAlbum) string {
@@ -890,6 +905,8 @@ func (s *Service) albumTracks(ctx context.Context, albumID string) ([]domain.Tra
 			Volumes     [][]yaTrack `json:"volumes"`
 			ReleaseDate string      `json:"releaseDate"`
 			Genre       string      `json:"genre"`
+			CoverURI    string      `json:"coverUri"`
+			OgImage     string      `json:"ogImage"`
 		} `json:"result"`
 	}
 	if err := json.Unmarshal(body, &ar); err != nil {
@@ -899,6 +916,9 @@ func (s *Service) albumTracks(ctx context.Context, albumID string) ([]domain.Tra
 	for _, vol := range ar.Result.Volumes {
 		for _, t := range vol {
 			track := t.toDomain()
+			if track.ArtworkURL == "" {
+				track.ArtworkURL = normalizeCover(firstNonEmpty(ar.Result.CoverURI, ar.Result.OgImage))
+			}
 			if track.ReleaseDate == "" {
 				track.ReleaseDate = ar.Result.ReleaseDate
 			}

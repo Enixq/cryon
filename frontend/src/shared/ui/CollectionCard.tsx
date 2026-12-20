@@ -69,9 +69,6 @@ export function CollectionCard({
             </span>
           </div>
         )}
-        <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/90 to-transparent px-3 pb-3 pt-8">
-          <span className="line-clamp-2 text-sm font-bold text-white">{title}</span>
-        </div>
         {source && (
           <ServiceIcon id={source} badge size={26} className="absolute bottom-2 right-2" />
         )}

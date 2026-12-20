@@ -40,7 +40,6 @@ import { notify } from "../store/notificationStore";
 import { apiV1BaseUrl } from "../shared/api/v1";
 import { useCloudLifecycle } from "../shared/lib/useCloudLifecycle";
 import { startCloudConnect } from "../shared/lib/cloudConnect";
-import { RecommendationEngineBadge } from "../shared/ui/RecommendationEngineBadge";
 import type { CSSProperties } from "react";
 
 // Ключи запросов, зависящих от подключённых источников: их выдача меняется
@@ -92,7 +91,9 @@ export function AppLayout() {
     let cancelled = false;
     const check = async () => {
       try {
-        const response = await fetch(apiV1BaseUrl() + "/v1/system/update");
+        const base = apiV1BaseUrl();
+        if (!base) return;
+        const response = await fetch(base + "/v1/system/update");
         if (!response.ok || cancelled) return;
         const release = (await response.json()) as { available?: boolean; latest?: string };
         if (release.available && release.latest) {
@@ -226,12 +227,22 @@ export function AppLayout() {
              Скролл-контент на всю высоту, под ним мини-плеер и нижняя
              навигация; полноэкранный «Сейчас играет» — оверлеем поверх. */
           <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-            <header className="flex shrink-0 items-center justify-end gap-1 border-b border-white/5 px-3 py-2" aria-label="Служебные действия">
-              <RecommendationEngineBadge />
-              <NavLink to="/settings" aria-label="Настройки" className="grid h-9 w-9 place-items-center rounded-lg text-slate-400 hover:bg-white/10 hover:text-white">
+            <header
+              className="flex shrink-0 items-center justify-end gap-1 border-b border-white/5 px-3 py-2"
+              aria-label="Служебные действия"
+            >
+              <NavLink
+                to="/settings"
+                aria-label="Настройки"
+                className="grid h-9 w-9 place-items-center rounded-lg text-slate-400 hover:bg-white/10 hover:text-white"
+              >
                 <Settings size={18} />
               </NavLink>
-              <NavLink to="/profile" aria-label="Профиль" className="grid h-9 w-9 place-items-center rounded-lg text-slate-400 hover:bg-white/10 hover:text-white">
+              <NavLink
+                to="/profile"
+                aria-label="Профиль"
+                className="grid h-9 w-9 place-items-center rounded-lg text-slate-400 hover:bg-white/10 hover:text-white"
+              >
                 <UserRound size={18} />
               </NavLink>
             </header>

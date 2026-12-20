@@ -27,6 +27,10 @@ func (p Profile) recordingKnown(t domain.Track) bool {
 	return p.knownRecordings[trackKey(t)] || p.played[trackKey(t)] > 0
 }
 
+func (p Profile) automaticCooldown(t domain.Track) bool {
+	return p.cooldownIndex != nil && p.cooldownIndex.Contains(t)
+}
+
 func (fb *feedback) prepareRecordingLookup() {
 	fb.recordingLookup = map[string][]recordingFeedback{}
 	fb.recordingCovered = map[string]bool{}

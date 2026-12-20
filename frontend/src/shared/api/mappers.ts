@@ -64,7 +64,13 @@ export function mapTrack(src: domain.Track): Track {
     forcedSource: (src as domain.Track & Track).forcedSource,
     recommendationReason: (src as domain.Track & Track).recommendationReason,
     fromCache: (src as domain.Track & Track).fromCache,
-    title: src.title || "Без названия",
+    sourceTitle: (src as domain.Track & { sourceTitle?: string }).sourceTitle,
+    titleNormalizationSource: (src as domain.Track & { titleNormalizationSource?: string })
+      .titleNormalizationSource,
+    titleNormalizationConfidence: (src as domain.Track & { titleNormalizationConfidence?: number })
+      .titleNormalizationConfidence,
+    title:
+      (src as domain.Track & { displayTitle?: string }).displayTitle || src.title || "Без названия",
     artist: cleanTrackArtist(artist, source),
     primaryArtist:
       Array.isArray(src.artists) && src.artists[0]
@@ -141,6 +147,10 @@ export function toBackendTrack(t: Track): domain.Track {
   const { source, rawId } = splitTrackId(t.id);
   return {
     id: rawId,
+    sourceTitle: t.sourceTitle,
+    displayTitle: t.title,
+    titleNormalizationSource: t.titleNormalizationSource,
+    titleNormalizationConfidence: t.titleNormalizationConfidence,
     versionInfo: t.versionInfo,
     discoverySources: t.discoverySources,
     playbackReason: t.playbackReason,

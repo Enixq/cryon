@@ -1,15 +1,15 @@
 export namespace audiofetcher {
-	
+
 	export class AudioStream {
 	    url: string;
 	    format: string;
 	    quality: string;
 	    duration: number;
-	
+
 	    static createFrom(source: any = {}) {
 	        return new AudioStream(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.url = source["url"];
@@ -21,19 +21,48 @@ export namespace audiofetcher {
 
 }
 
+export namespace audiomuse {
+
+	export class Capabilities {
+	    baseUrl: string;
+	    openapiUrl: string;
+	    paths: string[];
+	    hasFeatures: boolean;
+	    hasSimilar: boolean;
+	    hasSongPath: boolean;
+	    hasHealth: boolean;
+
+	    static createFrom(source: any = {}) {
+	        return new Capabilities(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.baseUrl = source["baseUrl"];
+	        this.openapiUrl = source["openapiUrl"];
+	        this.paths = source["paths"];
+	        this.hasFeatures = source["hasFeatures"];
+	        this.hasSimilar = source["hasSimilar"];
+	        this.hasSongPath = source["hasSongPath"];
+	        this.hasHealth = source["hasHealth"];
+	    }
+	}
+
+}
+
 export namespace cloud {
-	
+
 	export class Account {
 	    userId: string;
 	    deviceId: string;
 	    login: string;
 	    email: string;
 	    emailVerified: boolean;
-	
+
 	    static createFrom(source: any = {}) {
 	        return new Account(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.userId = source["userId"];
@@ -50,11 +79,11 @@ export namespace cloud {
 	    coverUrl?: string;
 	    artists: string[];
 	    duration: number;
-	
+
 	    static createFrom(source: any = {}) {
 	        return new ConnectTrack(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.service = source["service"];
@@ -73,11 +102,11 @@ export namespace cloud {
 	    volume: number;
 	    shuffle: boolean;
 	    repeat: string;
-	
+
 	    static createFrom(source: any = {}) {
 	        return new ConnectSnapshot(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.queue = this.convertValues(source["queue"], ConnectTrack);
@@ -88,7 +117,7 @@ export namespace cloud {
 	        this.shuffle = source["shuffle"];
 	        this.repeat = source["repeat"];
 	    }
-	
+
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -110,17 +139,17 @@ export namespace cloud {
 	export class ConnectArguments {
 	    value: number;
 	    snapshot?: ConnectSnapshot;
-	
+
 	    static createFrom(source: any = {}) {
 	        return new ConnectArguments(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.value = source["value"];
 	        this.snapshot = this.convertValues(source["snapshot"], ConnectSnapshot);
 	    }
-	
+
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -153,11 +182,11 @@ export namespace cloud {
 	    // Go type: time
 	    expiresAt: any;
 	    profileId?: string;
-	
+
 	    static createFrom(source: any = {}) {
 	        return new ConnectCommand(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.id = source["id"];
@@ -172,7 +201,7 @@ export namespace cloud {
 	        this.expiresAt = this.convertValues(source["expiresAt"], null);
 	        this.profileId = source["profileId"];
 	    }
-	
+
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -202,11 +231,11 @@ export namespace cloud {
 	    lastSeenAt: any;
 	    capabilities: string[];
 	    snapshot?: ConnectSnapshot;
-	
+
 	    static createFrom(source: any = {}) {
 	        return new ConnectDevice(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.id = source["id"];
@@ -219,7 +248,7 @@ export namespace cloud {
 	        this.capabilities = source["capabilities"];
 	        this.snapshot = this.convertValues(source["snapshot"], ConnectSnapshot);
 	    }
-	
+
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -242,11 +271,11 @@ export namespace cloud {
 	    deviceId: string;
 	    ownerDeviceId: string;
 	    ownerRevision: number;
-	
+
 	    static createFrom(source: any = {}) {
 	        return new ConnectPresence(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.deviceId = source["deviceId"];
@@ -254,12 +283,26 @@ export namespace cloud {
 	        this.ownerRevision = source["ownerRevision"];
 	    }
 	}
-	
+
 
 }
 
 export namespace core {
-	
+
+	export class APIResponse {
+	    status: number;
+	    body: string;
+
+	    static createFrom(source: any = {}) {
+	        return new APIResponse(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.status = source["status"];
+	        this.body = source["body"];
+	    }
+	}
 	export class AccountConnectionStatus {
 	    service: string;
 	    name: string;
@@ -267,11 +310,11 @@ export namespace core {
 	    accountConnected: boolean;
 	    canImportLibrary: boolean;
 	    setupHint: string;
-	
+
 	    static createFrom(source: any = {}) {
 	        return new AccountConnectionStatus(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.service = source["service"];
@@ -282,16 +325,58 @@ export namespace core {
 	        this.setupHint = source["setupHint"];
 	    }
 	}
+	export class AudioMuseDiagnostics {
+	    configured: boolean;
+	    reachable: boolean;
+	    health: boolean;
+	    openapi: boolean;
+	    state: string;
+	    message: string;
+	    capabilities?: audiomuse.Capabilities;
+
+	    static createFrom(source: any = {}) {
+	        return new AudioMuseDiagnostics(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.configured = source["configured"];
+	        this.reachable = source["reachable"];
+	        this.health = source["health"];
+	        this.openapi = source["openapi"];
+	        this.state = source["state"];
+	        this.message = source["message"];
+	        this.capabilities = this.convertValues(source["capabilities"], audiomuse.Capabilities);
+	    }
+
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
 	export class CloudSyncStatus {
 	    state: string;
 	    pending: number;
 	    lastSuccess: string;
 	    message: string;
-	
+
 	    static createFrom(source: any = {}) {
 	        return new CloudSyncStatus(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.state = source["state"];
@@ -308,11 +393,11 @@ export namespace core {
 	    apiKey?: string;
 	    revision: number;
 	    dailySegments: number;
-	
+
 	    static createFrom(source: any = {}) {
 	        return new DJConfig(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.enabled = source["enabled"];
@@ -333,11 +418,11 @@ export namespace core {
 	    query: string;
 	    found: number;
 	    state: string;
-	
+
 	    static createFrom(source: any = {}) {
 	        return new DJSearchStatus(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.iteration = source["iteration"];
@@ -372,11 +457,11 @@ export namespace core {
 	    reasons: Record<string, number>;
 	    elapsedMs: number;
 	    state: string;
-	
+
 	    static createFrom(source: any = {}) {
 	        return new DJSourceDiagnostic(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.unique = source["unique"];
@@ -434,11 +519,11 @@ export namespace core {
 	    selected: number;
 	    searches: DJSearchStatus[];
 	    updatedAt: string;
-	
+
 	    static createFrom(source: any = {}) {
 	        return new DJDiagnostic(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.discoverySources = this.convertValues(source["discoverySources"], recommendations.SourceDiagnostic);
@@ -473,7 +558,7 @@ export namespace core {
 	        this.searches = this.convertValues(source["searches"], DJSearchStatus);
 	        this.updatedAt = source["updatedAt"];
 	    }
-	
+
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -492,8 +577,8 @@ export namespace core {
 		    return a;
 		}
 	}
-	
-	
+
+
 	export class DJStatus {
 	    diagnostic: DJDiagnostic;
 	    tokensToday: number;
@@ -510,11 +595,11 @@ export namespace core {
 	    fallbacks: number;
 	    updatedAt?: string;
 	    trackCount: number;
-	
+
 	    static createFrom(source: any = {}) {
 	        return new DJStatus(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.diagnostic = this.convertValues(source["diagnostic"], DJDiagnostic);
@@ -533,7 +618,7 @@ export namespace core {
 	        this.updatedAt = source["updatedAt"];
 	        this.trackCount = source["trackCount"];
 	    }
-	
+
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -557,11 +642,11 @@ export namespace core {
 	    found: number;
 	    imported: number;
 	    skipped: number;
-	
+
 	    static createFrom(source: any = {}) {
 	        return new FavoritesImportResult(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.source = source["source"];
@@ -573,17 +658,99 @@ export namespace core {
 	export class HistoryItem {
 	    track: domain.Track;
 	    playedAtMs: number;
-	
+
 	    static createFrom(source: any = {}) {
 	        return new HistoryItem(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.track = this.convertValues(source["track"], domain.Track);
 	        this.playedAtMs = source["playedAtMs"];
 	    }
-	
+
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class IntegrationSettings {
+	    listenBrainzConfigured: boolean;
+	    listenBrainzUser: string;
+	    musicBrainzAutoEnrich: boolean;
+	    musicBrainzUserAgent: string;
+	    audioMuseEnabled: boolean;
+	    audioMuseConfigured: boolean;
+	    audioMuseUrl: string;
+	    audioMuseFeaturesPath: string;
+	    audioMuseSimilarPath: string;
+
+	    static createFrom(source: any = {}) {
+	        return new IntegrationSettings(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.listenBrainzConfigured = source["listenBrainzConfigured"];
+	        this.listenBrainzUser = source["listenBrainzUser"];
+	        this.musicBrainzAutoEnrich = source["musicBrainzAutoEnrich"];
+	        this.musicBrainzUserAgent = source["musicBrainzUserAgent"];
+	        this.audioMuseEnabled = source["audioMuseEnabled"];
+	        this.audioMuseConfigured = source["audioMuseConfigured"];
+	        this.audioMuseUrl = source["audioMuseUrl"];
+	        this.audioMuseFeaturesPath = source["audioMuseFeaturesPath"];
+	        this.audioMuseSimilarPath = source["audioMuseSimilarPath"];
+	    }
+	}
+	export class SourceStatus {
+	    id: string;
+	    connected: boolean;
+	    level: string;
+	    error?: string;
+
+	    static createFrom(source: any = {}) {
+	        return new SourceStatus(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.connected = source["connected"];
+	        this.level = source["level"];
+	        this.error = source["error"];
+	    }
+	}
+	export class IntelligenceDiagnostics {
+	    checkedAt: string;
+	    dj: DJStatus;
+	    sources: SourceStatus[];
+	    audioMuse: AudioMuseDiagnostics;
+
+	    static createFrom(source: any = {}) {
+	        return new IntelligenceDiagnostics(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.checkedAt = source["checkedAt"];
+	        this.dj = this.convertValues(source["dj"], DJStatus);
+	        this.sources = this.convertValues(source["sources"], SourceStatus);
+	        this.audioMuse = this.convertValues(source["audioMuse"], AudioMuseDiagnostics);
+	    }
+
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -608,11 +775,11 @@ export namespace core {
 	    preferExplicit: boolean;
 	    officialOnly: boolean;
 	    sourcePriority: Record<string, number>;
-	
+
 	    static createFrom(source: any = {}) {
 	        return new PlaybackPreferences(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.versions = this.convertValues(source["versions"], identity.VersionPreferences);
@@ -621,7 +788,7 @@ export namespace core {
 	        this.officialOnly = source["officialOnly"];
 	        this.sourcePriority = source["sourcePriority"];
 	    }
-	
+
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -646,11 +813,11 @@ export namespace core {
 	    guest: boolean;
 	    hasSession: boolean;
 	    active: boolean;
-	
+
 	    static createFrom(source: any = {}) {
 	        return new SavedCloudProfile(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.id = source["id"];
@@ -660,29 +827,11 @@ export namespace core {
 	        this.active = source["active"];
 	    }
 	}
-	export class SourceStatus {
-	    id: string;
-	    connected: boolean;
-	    level: string;
-	    error?: string;
-	
-	    static createFrom(source: any = {}) {
-	        return new SourceStatus(source);
-	    }
-	
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.id = source["id"];
-	        this.connected = source["connected"];
-	        this.level = source["level"];
-	        this.error = source["error"];
-	    }
-	}
 
 }
 
 export namespace domain {
-	
+
 	export class Album {
 	    id: string;
 	    service: string;
@@ -694,11 +843,11 @@ export namespace domain {
 	    kind?: string;
 	    trackCount?: number;
 	    externalUrl?: string;
-	
+
 	    static createFrom(source: any = {}) {
 	        return new Album(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.id = source["id"];
@@ -725,11 +874,11 @@ export namespace domain {
 	    versionInfo: VersionInfo;
 	    availability: string;
 	    reason?: string;
-	
+
 	    static createFrom(source: any = {}) {
 	        return new VersionAlternative(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.id = source["id"];
@@ -744,7 +893,7 @@ export namespace domain {
 	        this.availability = source["availability"];
 	        this.reason = source["reason"];
 	    }
-	
+
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -769,11 +918,11 @@ export namespace domain {
 	    source?: string;
 	    confidence: number;
 	    evidence?: string;
-	
+
 	    static createFrom(source: any = {}) {
 	        return new VersionInfo(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.kind = source["kind"];
@@ -784,6 +933,7 @@ export namespace domain {
 	    }
 	}
 	export class Track {
+	    versionInfo?: VersionInfo;
 	    recordingMbid?: string;
 	    artistMbids?: string[];
 	    releaseMbid?: string;
@@ -792,7 +942,6 @@ export namespace domain {
 	    displayTitle?: string;
 	    titleNormalizationSource?: string;
 	    titleNormalizationConfidence?: number;
-	    versionInfo?: VersionInfo;
 	    discoverySources?: string[];
 	    playbackReason?: string;
 	    alternatives?: VersionAlternative[];
@@ -817,13 +966,14 @@ export namespace domain {
 	    artworkUrl?: string;
 	    externalUrl?: string;
 	    playableKind: string;
-	
+
 	    static createFrom(source: any = {}) {
 	        return new Track(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.versionInfo = this.convertValues(source["versionInfo"], VersionInfo);
 	        this.recordingMbid = source["recordingMbid"];
 	        this.artistMbids = source["artistMbids"];
 	        this.releaseMbid = source["releaseMbid"];
@@ -832,7 +982,6 @@ export namespace domain {
 	        this.displayTitle = source["displayTitle"];
 	        this.titleNormalizationSource = source["titleNormalizationSource"];
 	        this.titleNormalizationConfidence = source["titleNormalizationConfidence"];
-	        this.versionInfo = this.convertValues(source["versionInfo"], VersionInfo);
 	        this.discoverySources = source["discoverySources"];
 	        this.playbackReason = source["playbackReason"];
 	        this.alternatives = this.convertValues(source["alternatives"], VersionAlternative);
@@ -858,7 +1007,7 @@ export namespace domain {
 	        this.externalUrl = source["externalUrl"];
 	        this.playableKind = source["playableKind"];
 	    }
-	
+
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -885,11 +1034,11 @@ export namespace domain {
 	    albums: Album[];
 	    singles: Album[];
 	    appearsOn: Album[];
-	
+
 	    static createFrom(source: any = {}) {
 	        return new ArtistInfo(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.name = source["name"];
@@ -900,7 +1049,7 @@ export namespace domain {
 	        this.singles = this.convertValues(source["singles"], Album);
 	        this.appearsOn = this.convertValues(source["appearsOn"], Album);
 	    }
-	
+
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -934,11 +1083,11 @@ export namespace domain {
 	    availability: boolean;
 	    sourcePriority: number;
 	    selectionReason?: string;
-	
+
 	    static createFrom(source: any = {}) {
 	        return new PlaybackCandidate(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.checkedAt = source["checkedAt"];
@@ -956,7 +1105,7 @@ export namespace domain {
 	        this.sourcePriority = source["sourcePriority"];
 	        this.selectionReason = source["selectionReason"];
 	    }
-	
+
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -982,11 +1131,11 @@ export namespace domain {
 	    tracksTotal: number;
 	    artworkUrl?: string;
 	    externalUrl?: string;
-	
+
 	    static createFrom(source: any = {}) {
 	        return new Playlist(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.id = source["id"];
@@ -997,7 +1146,7 @@ export namespace domain {
 	        this.externalUrl = source["externalUrl"];
 	    }
 	}
-	
+
 	export class UserPlaylist {
 	    id: string;
 	    title: string;
@@ -1005,11 +1154,11 @@ export namespace domain {
 	    trackCount: number;
 	    createdAtMs?: number;
 	    coverUrls?: string[];
-	
+
 	    static createFrom(source: any = {}) {
 	        return new UserPlaylist(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.id = source["id"];
@@ -1020,12 +1169,12 @@ export namespace domain {
 	        this.coverUrls = source["coverUrls"];
 	    }
 	}
-	
+
 
 }
 
 export namespace identity {
-	
+
 	export class VersionPreferences {
 	    preferOriginal: boolean;
 	    explicitPolicy: string;
@@ -1033,11 +1182,11 @@ export namespace identity {
 	    allowLive: boolean;
 	    allowRemix: boolean;
 	    allowOtherVariants: boolean;
-	
+
 	    static createFrom(source: any = {}) {
 	        return new VersionPreferences(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.preferOriginal = source["preferOriginal"];
@@ -1052,18 +1201,18 @@ export namespace identity {
 }
 
 export namespace intelligence {
-	
+
 	export class SearchOutcome {
 	    iteration: number;
 	    queries: string[];
 	    found: number;
 	    accepted: number;
 	    reason: string;
-	
+
 	    static createFrom(source: any = {}) {
 	        return new SearchOutcome(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.iteration = source["iteration"];
@@ -1081,11 +1230,11 @@ export namespace intelligence {
 	    artists: string[];
 	    tags: string[];
 	    duration_ms: number;
-	
+
 	    static createFrom(source: any = {}) {
 	        return new TrackSummary(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.isrc = source["isrc"];
@@ -1101,18 +1250,18 @@ export namespace intelligence {
 }
 
 export namespace lyrics {
-	
+
 	export class Result {
 	    synced: string;
 	    plain: string;
 	    instrumental: boolean;
 	    found: boolean;
 	    provider?: string;
-	
+
 	    static createFrom(source: any = {}) {
 	        return new Result(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.synced = source["synced"];
@@ -1126,7 +1275,7 @@ export namespace lyrics {
 }
 
 export namespace playback {
-	
+
 	export class Status {
 	    backend: string;
 	    available: boolean;
@@ -1137,11 +1286,11 @@ export namespace playback {
 	    volume: number;
 	    eof: boolean;
 	    message?: string;
-	
+
 	    static createFrom(source: any = {}) {
 	        return new Status(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.backend = source["backend"];
@@ -1159,7 +1308,7 @@ export namespace playback {
 }
 
 export namespace profiles {
-	
+
 	export class Profile {
 	    id: string;
 	    name: string;
@@ -1170,11 +1319,11 @@ export namespace profiles {
 	    createdAt: any;
 	    // Go type: time
 	    lastUsedAt: any;
-	
+
 	    static createFrom(source: any = {}) {
 	        return new Profile(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.id = source["id"];
@@ -1185,7 +1334,7 @@ export namespace profiles {
 	        this.createdAt = this.convertValues(source["createdAt"], null);
 	        this.lastUsedAt = this.convertValues(source["lastUsedAt"], null);
 	    }
-	
+
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -1208,7 +1357,7 @@ export namespace profiles {
 }
 
 export namespace recommendations {
-	
+
 	export class SourceDiagnostic {
 	    rejections?: Record<string, number>;
 	    used: boolean;
@@ -1229,11 +1378,11 @@ export namespace recommendations {
 	    pages: number;
 	    elapsedMs: number;
 	    errors?: string[];
-	
+
 	    static createFrom(source: any = {}) {
 	        return new SourceDiagnostic(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.rejections = source["rejections"];
@@ -1261,17 +1410,17 @@ export namespace recommendations {
 }
 
 export namespace store {
-	
+
 	export class Account {
 	    id: string;
 	    login: string;
 	    email: string;
 	    isGuest: boolean;
-	
+
 	    static createFrom(source: any = {}) {
 	        return new Account(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.id = source["id"];
@@ -1296,11 +1445,11 @@ export namespace store {
 	    updatedAtMs: number;
 	    startedAtMs?: number;
 	    finishedAtMs?: number;
-	
+
 	    static createFrom(source: any = {}) {
 	        return new Job(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.id = source["id"];
@@ -1327,11 +1476,11 @@ export namespace store {
 	    message: string;
 	    createdAtMs: number;
 	    read: boolean;
-	
+
 	    static createFrom(source: any = {}) {
 	        return new NotificationRow(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.id = source["id"];
@@ -1345,11 +1494,11 @@ export namespace store {
 	export class PlaylistTrackKey {
 	    service: string;
 	    trackId: string;
-	
+
 	    static createFrom(source: any = {}) {
 	        return new PlaylistTrackKey(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.service = source["service"];

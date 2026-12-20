@@ -63,7 +63,7 @@ func (s *Store) Init(ctx context.Context) error {
 		s.db = nil
 		return err
 	}
-	if err := s.migrateCloudSecrets(ctx); err != nil {
+	if err := s.migrateProtectedSettings(ctx); err != nil {
 		_ = db.Close()
 		s.db = nil
 		return err
@@ -577,7 +577,7 @@ func (s *Store) SettingGet(ctx context.Context, key string) (string, bool, error
 		}
 		return "", false, err
 	}
-	if cloudSecret(key) {
+	if protectedSetting(key) {
 		plain, err := secrets.Open(s.secretScope(key), v.String)
 		return plain, true, err
 	}
@@ -585,7 +585,7 @@ func (s *Store) SettingGet(ctx context.Context, key string) (string, bool, error
 }
 
 func (s *Store) SettingSet(ctx context.Context, key string, value string) error {
-	if cloudSecret(key) {
+	if protectedSetting(key) {
 		var err error
 		value, err = secrets.Seal(s.secretScope(key), value)
 		if err != nil {
@@ -1548,18 +1548,32 @@ func scanJob(scanner jobScanner) (store.Job, error) {
 	return job, nil
 }
 
-func cloudSecret(key string) bool { return key == "cloud.accessToken" || key == "cloud.refreshToken" }
+func protectedSetting(key string) bool {
+	switch key {
+	case "cloud.accessToken", "cloud.refreshToken",
+		"lastfm.apikey", "yandex.token", "youtube.apiKey",
+		"spotify.clientSecret", "soundcloud.oauth.clientSecret",
+		"listenbrainz.token", "audiomuse.token":
+		return true
+	default:
+		return false
+	}
+}
 func (s *Store) secretScope(key string) string {
 	path, _ := filepath.Abs(s.dbPath)
 	return "CryonCloud/" + filepath.Clean(path) + "/" + key
 }
-func (s *Store) migrateCloudSecrets(ctx context.Context) error {
+func (s *Store) migrateProtectedSettings(ctx context.Context) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	for _, key := range []string{"cloud.accessToken", "cloud.refreshToken"} {
+	for _, key := range []string{
+		"cloud.accessToken", "cloud.refreshToken", "lastfm.apikey", "yandex.token",
+		"youtube.apiKey", "spotify.clientSecret", "soundcloud.oauth.clientSecret",
+		"listenbrainz.token", "audiomuse.token",
+	} {
 		var value string
 		err = tx.QueryRowContext(ctx, `SELECT COALESCE(value,'') FROM settings WHERE key=?`, key).Scan(&value)
 		if errors.Is(err, sql.ErrNoRows) {

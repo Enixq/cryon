@@ -543,6 +543,12 @@ func (a *App) prepareDJ(cfg DJConfig, session intelligence.SessionProfile, taste
 
 func (a *App) handleIntelligence(w http.ResponseWriter, r *http.Request) {
 	switch strings.TrimPrefix(r.URL.Path, "/v1/intelligence/") {
+	case "integration-diagnostics":
+		if r.Method != http.MethodGet {
+			writeAPIError(w, 405, "требуется GET")
+			return
+		}
+		writeAPIJSON(w, 200, a.integrationDiagnostics(r.Context()))
 	case "sources":
 		a.handleDJSources(w, r)
 	case "tuning":
@@ -579,6 +585,12 @@ func (a *App) handleIntelligence(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeAPIJSON(w, 200, a.IntelligenceStatus())
+	case "diagnostics":
+		if r.Method != http.MethodGet {
+			writeAPIError(w, 405, "требуется GET")
+			return
+		}
+		writeAPIJSON(w, 200, a.IntelligenceDiagnostics(r.Context()))
 	case "radio":
 		if r.Method != http.MethodPost {
 			writeAPIError(w, 405, "требуется POST")

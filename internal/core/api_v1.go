@@ -29,8 +29,11 @@ func (a *App) APIHandler() http.Handler {
 	mux.HandleFunc("/v1/library/smart/preview", a.handleSmartCollections)
 	mux.HandleFunc("/v1/intelligence/", a.handleIntelligence)
 	mux.HandleFunc("/v1/intelligence/flow", a.handleIntelligenceFlow)
+	mux.HandleFunc("/v1/intelligence/audio", a.handleAPILocalAudioAnalysis)
+	mux.HandleFunc("/v1/intelligence/audio/stream", a.handleAPILocalAudioStream)
 	mux.HandleFunc("/v1/system/health", a.handleAPIHealth)
 	mux.HandleFunc("/v1/system/update", a.handleAPIUpdate)
+	mux.HandleFunc("/v1/integrations", a.handleAPIIntegrations)
 	mux.HandleFunc("/v1/events", a.handleAPIEvents)
 	mux.HandleFunc("/v1/auth/yandex/device/start", a.handleYandexDeviceStart)
 	mux.HandleFunc("/v1/auth/yandex/device/poll", a.handleYandexDevicePoll)
@@ -109,6 +112,61 @@ func (a *App) handleAPIDeviceDiscover(w http.ResponseWriter, r *http.Request) {
 	writeAPIJSON(w, http.StatusOK, discoverDevices(ctx, r.URL.Query().Get("ipv4")))
 }
 
+type apiIntegrationSettingsRequest struct {
+	ListenBrainzUser      string `json:"listenBrainzUser"`
+	ListenBrainzToken     string `json:"listenBrainzToken"`
+	MusicBrainzAutoEnrich bool   `json:"musicBrainzAutoEnrich"`
+	MusicBrainzUserAgent  string `json:"musicBrainzUserAgent"`
+	AudioMuseEnabled      bool   `json:"audioMuseEnabled"`
+	AudioMuseURL          string `json:"audioMuseUrl"`
+	AudioMuseToken        string `json:"audioMuseToken"`
+	AudioMuseFeaturesPath string `json:"audioMuseFeaturesPath"`
+	AudioMuseSimilarPath  string `json:"audioMuseSimilarPath"`
+}
+
+func (a *App) handleAPIIntegrations(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		settings, err := a.GetIntegrationSettings()
+		if err != nil {
+			writeAPIAppError(w, err)
+			return
+		}
+		writeAPIJSON(w, http.StatusOK, settings)
+	case http.MethodPut:
+		var request apiIntegrationSettingsRequest
+		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&request); err != nil {
+			writeAPIError(w, http.StatusBadRequest, "некорректные настройки интеграций")
+			return
+		}
+		if err := a.SetListenBrainzCredentials(request.ListenBrainzUser, request.ListenBrainzToken); err != nil {
+			writeAPIAppError(w, err)
+			return
+		}
+		if err := a.SetMusicBrainzSettings(request.MusicBrainzAutoEnrich, request.MusicBrainzUserAgent); err != nil {
+			writeAPIAppError(w, err)
+			return
+		}
+		if err := a.SetAudioMuseSettings(
+			request.AudioMuseEnabled,
+			request.AudioMuseURL,
+			request.AudioMuseToken,
+			request.AudioMuseFeaturesPath,
+			request.AudioMuseSimilarPath,
+		); err != nil {
+			writeAPIAppError(w, err)
+			return
+		}
+		settings, err := a.GetIntegrationSettings()
+		if err != nil {
+			writeAPIAppError(w, err)
+			return
+		}
+		writeAPIJSON(w, http.StatusOK, settings)
+	default:
+		writeAPIError(w, http.StatusMethodNotAllowed, "требуется GET или PUT")
+	}
+}
 func (a *App) handleAPIUpdate(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		writeAPIError(w, http.StatusMethodNotAllowed, "требуется GET")

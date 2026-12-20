@@ -23,11 +23,12 @@ func WithDJVersionResolution(ctx context.Context) context.Context {
 // PrepareDJPool enforces identity, blocks and playback shape only. Musical
 // preference, recent history and artist diversity belong to the final selector.
 func (e *Engine) PrepareDJPool(ctx context.Context, tracks, exclude []domain.Track, limit int) []domain.Track {
-	excluded := map[string]bool{}
+	excluded := &identity.RecordingIndex{}
 	for _, t := range exclude {
-		excluded[trackKey(t)] = true
+		excluded.Add(t)
 	}
 	out := []domain.Track{}
+	selectedWorks := &identity.WorkIndex{}
 	for _, group := range musicalGroups(e.Allowed(ctx, tracks)) {
 		prefs := identity.Preferences{}
 		if e.djPlaybackPreferences != nil {
@@ -41,7 +42,7 @@ func (e *Engine) PrepareDJPool(ctx context.Context, tracks, exclude []domain.Tra
 		}
 		for _, c := range identity.RankCandidates(group.Candidates, prefs) {
 			t := c.Track
-			if excluded[trackKey(t)] || (e.discovery == nil && t.PlayableKind != "" && t.PlayableKind != domain.PlayableStream) {
+			if excluded.Contains(t) || (e.discovery == nil && t.PlayableKind != "" && t.PlayableKind != domain.PlayableStream) {
 				continue
 			}
 			if e.discovery != nil {
@@ -50,6 +51,10 @@ func (e *Engine) PrepareDJPool(ctx context.Context, tracks, exclude []domain.Tra
 					t.DiscoverySources = appendUnique(t.DiscoverySources, pc.Track.DiscoverySources...)
 				}
 			}
+			if selectedWorks.Contains(t) {
+				continue
+			}
+			selectedWorks.Add(t)
 			out = append(out, t)
 			break
 		}
