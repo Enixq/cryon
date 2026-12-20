@@ -58,6 +58,7 @@ type Engine struct {
 	musicbrainzAutoEnrich bool
 	audiomuse             *audiomuse.Client
 	search                SearchFunc
+	streamingSearch       SearchFunc
 	favFn                 func(ctx context.Context) ([]domain.Track, error)
 	histFn                func(ctx context.Context, limit int) ([]store.HistoryRow, error)
 	// Плейлисты — третий локальный сигнал вкуса наряду с избранным и историей:
@@ -93,6 +94,8 @@ func (e *Engine) SetMusicBrainzAutoEnrich(enabled bool) { e.musicbrainzAutoEnric
 // recommendation pipeline. The local engine remains fully usable when the
 // connector is disabled or unavailable.
 func (e *Engine) SetAudioMuse(client *audiomuse.Client) { e.audiomuse = client }
+
+func (e *Engine) SetStreamingSearch(search SearchFunc) { e.streamingSearch = search }
 
 // New собирает движок. store и search обязательны; lastfm может быть без ключа,
 // а deezer — бесключевой граф-фолбэк (см. поле deezer). Даже без ключа Last.fm
@@ -877,11 +880,20 @@ func (e *Engine) Recommendations(ctx context.Context, limit int) ([]domain.Track
 // (по паре артист+название seed'а), а найденные названия ищутся в источниках.
 // Без ключа Last.fm — фолбэк: ещё треки того же артиста.
 func (e *Engine) RelatedTracks(ctx context.Context, seed domain.Track, limit int, exclude ...domain.Track) (result []domain.Track, resultErr error) {
+	if limit <= 0 {
+		limit = 15
+	}
 	if e.v2Enabled(ctx) {
-		if limit <= 0 {
-			limit = 15
+		audioMuse := e.radioAudioMuse(ctx, seed, limit)
+		if len(audioMuse) >= limit {
+			return e.finalizeRadioResult(ctx, seed, limit, exclude, audioMuse), nil
 		}
-		return e.GenerateFlow(ctx, intelligence.Flow{Mode: "safe", Kind: "radio", Seed: seed, Excluded: append(append([]domain.Track{}, exclude...), seed), AntiRepeat: "gentle"}, limit)
+		flow, err := e.GenerateFlow(ctx, intelligence.Flow{Mode: "safe", Kind: "radio", Seed: seed, Excluded: append(append([]domain.Track{}, exclude...), seed), AntiRepeat: "gentle"}, limit)
+		merged := mergeStreamingRadioTracks(seed, exclude, [][]domain.Track{audioMuse, flow}, limit)
+		if len(merged) > 0 {
+			return e.finalizeRadioResult(ctx, seed, limit, exclude, merged), nil
+		}
+		return flow, err
 	}
 	key := "radio:v1:" + string(seed.Service) + ":" + seed.ID + ":ad" + strconv.Itoa(int(e.Adventure(ctx)*100))
 	defer func() { result = e.finalizeRelatedResult(ctx, seed, limit, exclude, result, key) }()
@@ -920,6 +932,17 @@ func (e *Engine) RelatedTracks(ctx context.Context, seed domain.Track, limit int
 		seen[trackKey(track)] = true
 	}
 	out := make([]domain.Track, 0, limit)
+	audioMuse := e.radioAudioMuse(ctx, seed, limit)
+	if len(audioMuse) >= limit {
+		return audioMuse, nil
+	}
+	for _, candidate := range audioMuse {
+		key := trackKey(candidate)
+		if !seen[key] {
+			seen[key] = true
+			out = append(out, candidate)
+		}
+	}
 
 	// Радио тоже подчиняется профилю: трек берём из привычного пользователю
 	// источника, а заблокированных исполнителей не подставляем. Уже
@@ -967,7 +990,7 @@ func (e *Engine) RelatedTracks(ctx context.Context, seed domain.Track, limit int
 				wg.Add(1)
 				go func(i int, query string) {
 					defer wg.Done()
-					found, err := e.search(ctx, query)
+					found, err := e.radioSearch(ctx, query)
 					if err != nil {
 						return
 					}
@@ -1027,7 +1050,7 @@ func (e *Engine) RelatedTracks(ctx context.Context, seed domain.Track, limit int
 
 	// Фолбэк: ещё треки того же артиста.
 	if strings.TrimSpace(artist) != "" {
-		found, err := e.search(ctx, artist)
+		found, err := e.radioSearch(ctx, artist)
 		if err == nil {
 			for _, t := range e.orderCandidatesFor(found, profile.sources) {
 				if len(out) >= limit {
@@ -1715,4 +1738,44 @@ func (e *Engine) finalizeRelatedResult(ctx context.Context, seed domain.Track, l
 	result = e.Rotate(persistCtx, filtered, limit)
 	result = e.Explain(persistCtx, result)
 	return result
+}
+
+func (e *Engine) radioAudioMuse(ctx context.Context, seed domain.Track, limit int) []domain.Track {
+	if !e.audioMuseAvailable() {
+		return nil
+	}
+	if limit <= 0 {
+		limit = 12
+	}
+	audioCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	tracks, _ := e.audioMuseTracks(audioCtx, seed, max(12, limit*2))
+	return tracks
+}
+
+func mergeStreamingRadioTracks(seed domain.Track, exclude []domain.Track, groups [][]domain.Track, limit int) []domain.Track {
+	seen := map[string]bool{trackKey(seed): true}
+	for _, track := range exclude {
+		seen[trackKey(track)] = true
+	}
+	out := make([]domain.Track, 0, limit)
+	for _, group := range groups {
+		for _, track := range group {
+			if len(out) >= limit || track.Service == domain.ServiceLocal || track.PlayableKind == domain.PlayableExternal {
+				continue
+			}
+			key := trackKey(track)
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			out = append(out, track)
+		}
+	}
+	return out
+}
+
+func (e *Engine) finalizeRadioResult(ctx context.Context, seed domain.Track, limit int, exclude []domain.Track, result []domain.Track) []domain.Track {
+	filtered := mergeStreamingRadioTracks(seed, exclude, [][]domain.Track{result}, limit)
+	return e.finalizeRelatedResult(ctx, seed, limit, exclude, filtered, "radio:v2:"+string(seed.Service)+":"+seed.ID)
 }

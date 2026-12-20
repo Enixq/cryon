@@ -204,6 +204,14 @@ func NewApp() *App {
 	app.reco.SetMusicBrainz(app.musicBrainz)
 	app.reco.SetMusicBrainzAutoEnrich(cfg.MusicBrainzAutoEnrich)
 	app.reco.SetAudioMuse(app.audioMuse)
+	app.reco.SetStreamingSearch(func(ctx context.Context, query string) ([]domain.Track, error) {
+		return app.searchInSourcesContext(ctx, query, []string{
+			string(domain.ServiceYouTube),
+			string(domain.ServiceSoundCloud),
+			string(domain.ServiceYandex),
+			string(domain.ServiceVK),
+		})
+	})
 	app.reco.SetTrackSimilarity(func(ctx context.Context, seed domain.Track) ([]domain.Track, error) {
 		if service, ok := app.registry[domain.ServiceYandex].(*yandex.Service); ok {
 			return service.SimilarTracks(ctx, seed)

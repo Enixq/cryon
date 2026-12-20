@@ -90,6 +90,16 @@ func (e *Engine) GenerateFlow(ctx context.Context, f intelligence.Flow, limit in
 	}
 	limit = max(1, min(limit, 40))
 	sources := append(e.collectionSources(p, kind, limit), extra...)
+	if f.Kind == "radio" {
+		streamingSources := make([]CandidateSource, 0, len(sources))
+		for _, source := range sources {
+			if source.Provider == string(domain.ServiceLocal) || source.Name == "library" {
+				continue
+			}
+			streamingSources = append(streamingSources, source)
+		}
+		sources = streamingSources
+	}
 	if p.Snapshot != nil {
 		sources = append([]CandidateSource{e.v2CatalogSource(ctx, p, limit)}, sources...)
 	}
@@ -144,6 +154,9 @@ func (e *Engine) GenerateFlow(ctx context.Context, f intelligence.Flow, limit in
 	fresh := []domain.Track{}
 	index := &identity.RecordingIndex{}
 	for _, t := range tracks {
+		if f.Kind == "radio" && (t.Service == domain.ServiceLocal || t.PlayableKind == domain.PlayableExternal) {
+			continue
+		}
 		if p.recordingBlocked(t) || trackArtistBlocked(t, p.blockedArtists) || index.Contains(t) {
 			continue
 		}

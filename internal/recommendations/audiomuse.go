@@ -15,7 +15,18 @@ import (
 const audioMuseSimilarTTL = 12 * time.Hour
 
 func (e *Engine) audioMuseAvailable() bool {
-	return e != nil && e.audiomuse != nil && e.audiomuse.Available() && e.search != nil
+	return e != nil && e.audiomuse != nil && e.audiomuse.Available() && (e.streamingSearch != nil || e.search != nil)
+}
+
+func (e *Engine) radioSearch(ctx context.Context, query string) ([]domain.Track, error) {
+	search := e.streamingSearch
+	if search == nil {
+		search = e.search
+	}
+	if search == nil {
+		return nil, nil
+	}
+	return search(ctx, query)
 }
 
 func (e *Engine) audioMuseTracks(ctx context.Context, seed domain.Track, limit int) ([]domain.Track, error) {
@@ -34,7 +45,7 @@ func (e *Engine) audioMuseTracks(ctx context.Context, seed domain.Track, limit i
 		if raw, ok, _ := e.store.RecoCacheGet(ctx, cacheKey); ok {
 			var cached []domain.Track
 			if json.Unmarshal([]byte(raw), &cached) == nil {
-				return cached, nil
+				return streamingTracks(cached), nil
 			}
 		}
 	}
@@ -50,7 +61,7 @@ func (e *Engine) audioMuseTracks(ctx context.Context, seed domain.Track, limit i
 			break
 		}
 		query := strings.TrimSpace(row.Artist + " " + row.Title)
-		found, searchErr := e.search(ctx, query)
+		found, searchErr := e.radioSearch(ctx, query)
 		if searchErr != nil {
 			err = searchErr
 			continue
@@ -58,6 +69,9 @@ func (e *Engine) audioMuseTracks(ctx context.Context, seed domain.Track, limit i
 		anchor := domain.Track{Title: row.Title, Artists: []string{row.Artist}, Album: row.Album}
 		matching := make([]domain.Track, 0, len(found))
 		for _, candidate := range found {
+			if candidate.Service == domain.ServiceLocal || candidate.PlayableKind == domain.PlayableExternal {
+				continue
+			}
 			if score, _ := identity.MatchRecording(anchor, candidate); score > 0 {
 				matching = append(matching, candidate)
 			}
@@ -81,4 +95,15 @@ func (e *Engine) audioMuseTracks(ctx context.Context, seed domain.Track, limit i
 		}
 	}
 	return result, err
+}
+
+func streamingTracks(tracks []domain.Track) []domain.Track {
+	filtered := make([]domain.Track, 0, len(tracks))
+	for _, track := range tracks {
+		if track.Service == domain.ServiceLocal || track.PlayableKind == domain.PlayableExternal {
+			continue
+		}
+		filtered = append(filtered, track)
+	}
+	return filtered
 }
